@@ -82,15 +82,15 @@ Spec: `vgroove-metrology`. Depends on: pytest scaffold (1a.1, reused).
 
 Specs: `contaminant-detection` (patterns), `measurement-recovery`. Depends on: 1a, 1b (cause-string taxonomy).
 
-- [ ] 2.1 Design + write `api/storage/schema.sql`: `schema_version`, `patterns(id, material, lote, capture_date, signature_json, recal_policy, recal_date)`, `fichas(joint_id, created_at, pdf_path, payload_json)`, `measurements(id, joint_id, kind, provenance, value_json, verdict, fired_rules, cause, created_at)`, `recapture_attempts(measurement_id, attempts, last_cause, unlocked_manual, updated_at)`.
-- [ ] 2.2 Implement `api/storage/db.py`: connect with WAL mode + `busy_timeout`, process-wide `threading.Lock` wrapping every write. Cite: SQLite concurrency ADR.
-- [ ] 2.3 Implement `api/storage/migrations.py`: `schema_version` table + ordered idempotent SQL steps.
-- [ ] 2.4 RED/GREEN: pattern CRUD with capture-time ArUco-rejection (no marker → reject, do not persist). Cite: Golden Pattern Management, both scenarios; Statistical Golden Pattern Signature scenario.
-- [ ] 2.5 RED/GREEN: atomic `UPDATE recapture_attempts SET attempts=attempts+1, last_cause=? WHERE measurement_id=?` (no read-then-write), parameterized queries only. Cite: measurement-recovery state machine (design.md).
-- [ ] 2.6 RED/GREEN: recapture state machine — 3-attempt limit, `unlocked_manual` flag at attempts==3, manual endpoint logic rejects unless unlocked (409). Cite: Recapture Attempt Limit + Manual Inspector Entry, all 4 scenarios.
-- [ ] 2.7 RED/GREEN: provenance tagging on measurement writes (auto/manual). Cite: Provenance Tracking.
-- [ ] 2.8 Implement server-side UUID generation + regex format validation before any path/DB use (no client-supplied IDs). Cite: Identifier handling ADR.
-- [ ] 2.9 Verify: concurrent-write stress test (multiple threads writing via the lock) does not raise `SQLITE_BUSY` and does not lose updates.
+- [x] 2.1 Design + write `api/storage/schema.sql`: `schema_version`, `patterns(id, material, lote, capture_date, signature_json, recal_policy, recal_date)`, `fichas(joint_id, created_at, pdf_path, payload_json)`, `measurements(id, joint_id, kind, provenance, value_json, verdict, fired_rules, cause, created_at)`, `recapture_attempts(measurement_id, attempts, last_cause, unlocked_manual, updated_at)`.
+- [x] 2.2 Implement `api/storage/db.py`: connect with WAL mode + `busy_timeout`, process-wide `threading.Lock` wrapping every write. Cite: SQLite concurrency ADR.
+- [x] 2.3 Implement `api/storage/migrations.py`: `schema_version` table + ordered idempotent SQL steps.
+- [x] 2.4 RED/GREEN: pattern CRUD with capture-time ArUco-rejection (no marker → reject, do not persist). Cite: Golden Pattern Management, both scenarios; Statistical Golden Pattern Signature scenario.
+- [x] 2.5 RED/GREEN: atomic `UPDATE recapture_attempts SET attempts=attempts+1, last_cause=? WHERE measurement_id=?` (no read-then-write), parameterized queries only. Cite: measurement-recovery state machine (design.md).
+- [x] 2.6 RED/GREEN: recapture state machine — 3-attempt limit, `unlocked_manual` flag at attempts==3, manual endpoint logic rejects unless unlocked (409). Cite: Recapture Attempt Limit + Manual Inspector Entry, all 4 scenarios.
+- [x] 2.7 RED/GREEN: provenance tagging on measurement writes (auto/manual). Cite: Provenance Tracking.
+- [x] 2.8 Implement server-side UUID generation + regex format validation before any path/DB use (no client-supplied IDs). Cite: Identifier handling ADR.
+- [x] 2.9 Verify: concurrent-write stress test (multiple threads writing via the lock) does not raise `SQLITE_BUSY` and does not lose updates.
 
 **Size**: ~200-300 LOC. **Standalone PR**: Yes. Depends on 1a/1b for cause-string vocabulary only (no code dependency).
 
