@@ -6,14 +6,21 @@ numpy
 opencv-contrib-python==4.10.0.84
 
 # FastAPI platform / inference service
-fastapi
-uvicorn[standard]
-onnxruntime
-pydantic
-python-multipart
+# Pinned exactly (Slice 3a, task 3a.10): minor releases of these change request
+# parsing, validation semantics and ONNX graph optimisation, so an unpinned
+# rebuild could silently alter the API contract or the .pt-vs-ONNX parity
+# results the whole verification strategy rests on.
+fastapi==0.121.2
+uvicorn[standard]==0.52.1
+onnxruntime==1.28.0
+pydantic==2.13.4
+python-multipart==0.0.20
 
-# PDF ficha generation
-weasyprint
+# PDF ficha generation (needs Pango/Cairo/GDK native libs in the api image)
+weasyprint==69.0
 
 # Testing
-pytest
+pytest==9.1.1
+# TestClient transport, and the YAML parser used by the --workers 1 config guard.
+httpx==0.28.1
+pyyaml==6.0.3

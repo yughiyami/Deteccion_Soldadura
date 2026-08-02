@@ -98,19 +98,53 @@ Specs: `contaminant-detection` (patterns), `measurement-recovery`. Depends on: 1
 
 Spec: `inspection-api`. Depends on: 2 (storage), 1a/1b (module interfaces).
 
-- [ ] 3a.1 Scaffold `api/main.py`, `api/routers/{inference,contaminant,vgroove,patterns,fichas,recovery}.py`, `api/services/*.py`, `api/schemas/*.py`.
-- [ ] 3a.2 RED/GREEN: `POST /inference/surface`, `POST /inference/weld` router stubs wired to a placeholder service (real ONNX wiring in 3b). Cite: Surface/Weld YOLO Endpoint scenarios.
-- [ ] 3a.3 RED/GREEN: `POST /contaminant?pattern_id=` wired to `modules/contaminant`. Cite: Module A (Contaminant Detection) Endpoint scenario.
-- [ ] 3a.4 RED/GREEN: `POST /vgroove` wired to `modules/vgroove`. Cite: Module B (V-Groove Metrology) Endpoint scenario.
-- [ ] 3a.5 RED/GREEN: `POST /patterns`, `GET /patterns?material=&lote=` wired to storage, capture-time ArUco-rejection returns HTTP 422. Cite: Golden Pattern Management Endpoints, all 3 scenarios.
-- [ ] 3a.6 RED/GREEN: `POST /recovery/{measurement_id}/attempt`, `POST /recovery/{measurement_id}/manual` wired to Slice 2 state machine.
-- [ ] 3a.7 Confirm no auth middleware present anywhere in `api/`. Cite: No Authentication requirement.
-- [ ] 3a.8 Sync `def` endpoints throughout (not async), per ADR — verify no `async def` route handlers introduced.
-- [ ] 3a.9 RED/GREEN: integration test asserting `docker-compose.yml` api service command includes `--workers 1` (config-guard test per Round 6 review). Cite: Testing Strategy "config guard" row.
-- [ ] 3a.10 Version-pin new platform deps in `requirements.txt`: `fastapi`, `onnxruntime`, `pytest`, `weasyprint`, `pydantic`, `python-multipart` (currently unpinned — judgment-day residual SUGGESTION).
-- [ ] 3a.11 Verify: `TestClient` integration tests hit every router with multipart uploads against a temp SQLite DB.
+- [x] 3a.1 Scaffold `api/main.py`, `api/routers/{inference,contaminant,vgroove,patterns,fichas,recovery}.py`, `api/services/*.py`, `api/schemas/*.py`.
+- [x] 3a.2 RED/GREEN: `POST /inference/surface`, `POST /inference/weld` router stubs wired to a placeholder service (real ONNX wiring in 3b). Cite: Surface/Weld YOLO Endpoint scenarios.
+- [x] 3a.3 RED/GREEN: `POST /contaminant?pattern_id=` wired to `modules/contaminant`. Cite: Module A (Contaminant Detection) Endpoint scenario.
+- [x] 3a.4 RED/GREEN: `POST /vgroove` wired to `modules/vgroove`. Cite: Module B (V-Groove Metrology) Endpoint scenario.
+- [x] 3a.5 RED/GREEN: `POST /patterns`, `GET /patterns?material=&lote=` wired to storage, capture-time ArUco-rejection returns HTTP 422. Cite: Golden Pattern Management Endpoints, all 3 scenarios.
+- [x] 3a.6 RED/GREEN: `POST /recovery/{measurement_id}/attempt`, `POST /recovery/{measurement_id}/manual` wired to Slice 2 state machine.
+- [x] 3a.7 Confirm no auth middleware present anywhere in `api/`. Cite: No Authentication requirement.
+- [x] 3a.8 Sync `def` endpoints throughout (not async), per ADR — verify no `async def` route handlers introduced.
+- [x] 3a.9 RED/GREEN: integration test asserting `docker-compose.yml` api service command includes `--workers 1` (config-guard test per Round 6 review). Cite: Testing Strategy "config guard" row.
+- [x] 3a.10 Version-pin new platform deps in `requirements.txt`: `fastapi`, `onnxruntime`, `pytest`, `weasyprint`, `pydantic`, `python-multipart` (currently unpinned — judgment-day residual SUGGESTION).
+- [x] 3a.11 Verify: `TestClient` integration tests hit every router with multipart uploads against a temp SQLite DB.
 
 **Size**: ~200-280 LOC. **Standalone PR**: Yes (design.md pre-split, confirmed).
+
+### 3a.9 — `--workers 1` single source of truth (load-bearing for Slice 4a)
+
+`docker-compose.yml` has no `api` service yet (it arrives in 4a.4), so the guard
+was anchored on the artifact that service will invoke:
+
+| Artifact | Role |
+|---|---|
+| `docker/api-entrypoint.sh` | **The single source of truth.** Contains exactly one uvicorn line: `exec uvicorn api.main:app --host 0.0.0.0 --port 8000 --workers 1`. |
+| `api/runtime.py` | The same command as parsed Python constants (`API_WORKERS`, `UVICORN_COMMAND`, `ENTRYPOINT_PATH`). |
+| `tests/integration/test_api_workers_guard.py` | Asserts the script exists, says `--workers 1`, does not drift token-for-token from `api/runtime.py`, and that `docker-compose.yml` declares no non-1 worker count anywhere. |
+
+**Slice 4a MUST wire the `api` service as `command: ["/app/docker/api-entrypoint.sh"]`**
+(and make the script executable / COPY-ed in the image) rather than repeating the
+uvicorn flags. The guard's last test currently `skip`s while no `api` service
+exists and starts enforcing that delegation the moment 4a adds one.
+
+### 3a — deviations recorded during apply
+
+1. **Golden-pattern reference assets.** The Slice 2 `patterns` table stores the
+   signature but neither the reference IMAGE (which Module A's ArUco homography
+   needs on every production capture) nor the ROI / critical-zone rectangles.
+   Rather than reopen the Slice 2 schema, `api/services/pattern_service.py`
+   writes `<data_dir>/patterns/<pattern_id>.{png,json}` beside the database.
+   Filenames are format-validated server-minted UUIDs (ADR "Identifier
+   handling").
+2. **`joint_id` is an optional form field.** `/contaminant` and `/vgroove` mint a
+   `joint_id` when none is supplied and validate it as a UUID when one is echoed
+   back, so a client can group several measurements on one joint without any
+   client-supplied identifier reaching a path or a query.
+3. **`GET /fichas/{joint_id}.pdf` is mounted and returns 501.** The URL contract
+   and the `joint_id` format gate are fixed now; Slice 4b replaces the body only.
+4. **`httpx` and `pyyaml` added to `requirements.txt`** alongside the six pins
+   listed in 3a.10 — they are what `TestClient` and the config guard run on.
 
 ## Slice 3b: ONNX Export + Runtime + Parity
 
