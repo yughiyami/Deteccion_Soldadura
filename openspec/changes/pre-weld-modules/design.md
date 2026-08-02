@@ -102,6 +102,44 @@ design.) This uninstall step is a **slice-1 implementation task** on the `api` s
 MUST be verified with an import + `cv2.aruco` smoke check when slice 1 lands. Do NOT rely on
 `requirements.txt`/`constraints.txt` alone for deterministic OpenCV resolution — they cannot provide it.
 
+#### Slice 3b empirical correction: the uninstall alone is ALSO insufficient
+
+The two-line fix above was implemented verbatim in the Dockerfile in Slice 3b (task 3b.7) and the
+`cv2.aruco` smoke check it mandates **failed the build**. Measured `docker build` output, 2026-08-02,
+`python:3.11-slim`:
+
+```
+Successfully installed ... opencv-contrib-python-4.10.0.84 opencv-python-5.0.0.93
+                          opencv-python-headless-4.10.0.84 ...
+Found existing installation: opencv-python 5.0.0.93
+  Successfully uninstalled opencv-python-5.0.0.93
+Found existing installation: opencv-python-headless 4.10.0.84
+  Successfully uninstalled opencv-python-headless-4.10.0.84
+AttributeError: module 'cv2' has no attribute 'aruco'
+```
+
+Mechanism: all three distributions install into ONE `cv2/` directory, so the last writer's files
+occupy paths that appear in the OTHER distributions' `RECORD` manifests. `pip uninstall
+opencv-python` therefore deletes files that at that moment belong to `opencv-contrib-python`,
+leaving a mutilated package that still imports and no longer has `aruco` — reproducing, via the
+documented fix, exactly the runtime failure the fix exists to prevent.
+
+Corrected, build-verified step (contrib is reinstalled last and is the final writer into `cv2/`; the
+version is read out of `requirements.txt` so the pin keeps one source of truth):
+
+```dockerfile
+RUN pip install --no-cache-dir -r requirements.txt && \
+    pip uninstall -y opencv-python opencv-python-headless && \
+    grep '^opencv-contrib-python==' requirements.txt > /tmp/opencv-pin.txt && \
+    pip install --no-cache-dir --force-reinstall --no-deps -r /tmp/opencv-pin.txt && \
+    rm /tmp/opencv-pin.txt && \
+    python -c "import cv2; cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)"
+```
+
+Enforced by `tests/integration/test_dockerfile_opencv_guard.py`. Note what earned this correction: the
+smoke check. A build without it would have shipped a green image whose ArUco gates fail on the first
+production capture.
+
 ## Module A Pipeline (`modules/contaminant/`)
 
 **Golden Pattern capture-time validation (precondition, at pattern creation)**: because Module A's

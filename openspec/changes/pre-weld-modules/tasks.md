@@ -150,16 +150,91 @@ exists and starts enforcing that delegation the moment 4a adds one.
 
 Spec: `onnx-inference`. Parallel-safe with 3a (integrate at review time); depends on retrained/current `.pt` weights existing.
 
-- [ ] 3b.1 Export script: `YOLO(pt).export(format='onnx', opset=12, dynamic=False, imgsz=640)` for both surface and weld models.
-- [ ] 3b.2 Implement `api/services/onnx_service.py`: one shared `ort.InferenceSession` per model (CPUExecutionProvider), `SessionOptions.intra_op_num_threads` capped (2-4).
-- [ ] 3b.3 Implement pre/post-processing mirroring Ultralytics (letterbox 640, /255, NCHW, NMS at same conf/iou).
-- [ ] 3b.4 Implement `INFERENCE_BACKEND` env / per-model flag to select `.pt` fallback manually (not automatic). Cite: .pt Fallback Retention scenario.
-- [ ] 3b.5 Wire real ONNX inference into 3a's `/inference/surface`, `/inference/weld` routers.
-- [ ] 3b.6 Build fixed 30-image parity test set + `tests/parity/test_onnx_parity.py`: IoU>=0.5, score delta<=0.02, box-corner delta<=2px; failing comparison fails test explicitly. Cite: ONNX-vs-.pt Parity Requirement, both scenarios.
-- [ ] 3b.7 Handle Dockerfile OpenCV package-conflict fix: `pip install -r requirements.txt && pip uninstall -y opencv-python opencv-python-headless`, plus `cv2.aruco` import smoke-check step (this is the "verified-workable fix" from design.md, load-bearing for both CV modules' ArUco calls).
-- [ ] 3b.8 Verify: parity test passes on both models against current weights (pre-retraining baseline).
+- [x] 3b.1 Export script: `YOLO(pt).export(format='onnx', opset=12, dynamic=False, imgsz=640)` for both surface and weld models.
+- [x] 3b.2 Implement `api/services/onnx_service.py`: one shared `ort.InferenceSession` per model (CPUExecutionProvider), `SessionOptions.intra_op_num_threads` capped (2-4).
+- [x] 3b.3 Implement pre/post-processing mirroring Ultralytics (letterbox 640, /255, NCHW, NMS at same conf/iou).
+- [x] 3b.4 Implement `INFERENCE_BACKEND` env / per-model flag to select `.pt` fallback manually (not automatic). Cite: .pt Fallback Retention scenario.
+- [x] 3b.5 Wire real ONNX inference into 3a's `/inference/surface`, `/inference/weld` routers.
+- [x] 3b.6 Build fixed 30-image parity test set + `tests/parity/test_onnx_parity.py`: IoU>=0.5, score delta<=0.02, box-corner delta<=2px; failing comparison fails test explicitly. Cite: ONNX-vs-.pt Parity Requirement, both scenarios.
+- [x] 3b.7 Handle Dockerfile OpenCV package-conflict fix: `pip install -r requirements.txt && pip uninstall -y opencv-python opencv-python-headless`, plus `cv2.aruco` import smoke-check step (this is the "verified-workable fix" from design.md, load-bearing for both CV modules' ArUco calls).
+- [x] 3b.8 Verify: parity test passes on both models against current weights (pre-retraining baseline).
 
 **Size**: ~180-250 LOC. **Standalone PR**: Yes (design.md pre-split, confirmed).
+
+### 3b.8 — parity baseline measured against the current (pre-retraining) weights
+
+Command: `pytest tests/parity -s`. Both models pass with the design ADR's
+tolerances (IoU >= 0.5, score delta <= 0.02, box-corner delta <= 2 px):
+
+| Model | Images | `.pt` detections | Worst IoU | Worst score delta | Worst corner delta |
+|---|---|---|---|---|---|
+| surface | 30 | 225 | 0.999988 | 2.205e-06 | 1.465e-03 px |
+| weld | 30 | 130 | 0.999984 | 1.907e-06 | 4.883e-04 px |
+
+Zero unmatched detections on either side. The measured drift is four orders of
+magnitude inside the tolerance, i.e. pure FP32 accumulation-order noise — which
+is what the ADR predicted. Slice 5 re-runs this identical set (task 5.7) against
+the retrained exports; a regression there is a model/export problem, not a
+tolerance problem.
+
+`INFERENCE_BACKEND` is therefore NOT set anywhere: ONNX is the live path for
+both models.
+
+### 3b — deviations recorded during apply
+
+1. **Parity image set: deterministic crops of the committed training mosaics.**
+   No 30-image evaluation dataset is checked in, and the training corpora are
+   not committed. The set is built from the 12 Ultralytics batch sheets per
+   model in `docs/images/{surface,welding}_batch/` — real images from each
+   model's own distribution — enumerated crop-major (12 full sheets, 12
+   top-left quadrants, 6 top-right) by `tests/parity/images.py`. Rationale:
+   synthetic images produce zero detections on both backends and a vacuously
+   passing comparison, so `test_the_parity_set_is_not_vacuous` fails if the set
+   ever stops exercising real detections. Crops also cover two source
+   resolutions (1920 px and 960 px), which is where a letterbox mismatch hides.
+2. **The `.pt` backend runs with `rect=False`.** Ultralytics' predict default
+   (`rect=True`) letterboxes a non-square frame only to the next multiple of 32
+   (1008x1920 -> 352x640), while a `dynamic=False` ONNX export is fixed at
+   640x640. Left at the default, parity failed with score deltas up to 0.11 and
+   corner deltas up to 11.6 px — two different input tensors, not an ONNX bug.
+   Forcing the square letterbox is also correct for the fallback itself: the two
+   backends must answer the same question in production.
+3. **`InferenceResponse.backend` can now be `"mixed"`.** A per-model override
+   (`INFERENCE_BACKEND_SURFACE=pt`) puts the two models on different engines, so
+   the router resolves the backend PER MODEL via `resolve_backend(service,
+   model)`. The route signatures and the response schema are unchanged; Slice
+   3a's flat `backend` attribute is still honoured for services that only have
+   it (its test double still passes untouched).
+4. **`tests/integration/test_api_inference.py` asserts `backend == "onnx"`**
+   instead of `"placeholder"`. That is the one Slice 3a assertion 3b changes,
+   and it changes because it is now TRUE — the default provider really runs ONNX
+   Runtime. Response shape untouched.
+5. **`tests/**/__init__.py` markers added.** `ultralytics` ships its own
+   top-level `tests` package into site-packages; without regular-package markers
+   our `tests` tree is only a namespace package and loses the resolution race,
+   breaking `from tests.unit.fixtures import ...` with `No module named
+   'tests.unit'`. This bites the Linux `api` container too, since
+   `requirements.txt` installs `ultralytics`.
+6. **A missing export is a 503, never an automatic `.pt` swap**
+   (`ModelNotAvailableError`). Judgment Day's ruling: only a human who has read
+   a parity failure moves a model onto `.pt`.
+7. **`models/*.onnx` un-ignored** in `.gitignore` (it globbed `*.onnx`). ONNX is
+   the primary serving path, so the exports are artifacts, not build output.
+8. **design.md's OpenCV fix was WRONG and has been corrected against a real
+   build.** Implemented verbatim (`pip install` + `pip uninstall -y
+   opencv-python opencv-python-headless`), the `cv2.aruco` smoke check FAILED
+   the `docker build`: all three wheels share one `cv2/` directory, so
+   uninstalling the bare wheel deletes files that by then belong to
+   `opencv-contrib-python`, leaving a cv2 that imports and has no `aruco` — the
+   very runtime failure the fix was written to prevent. The build-verified step
+   adds a `--force-reinstall --no-deps` of contrib (version read from
+   `requirements.txt`, not duplicated) so contrib is the last writer. Full
+   measured evidence is in design.md, "Slice 3b empirical correction".
+9. **Dockerfile guard test added** (`tests/integration/test_dockerfile_opencv_guard.py`),
+   mirroring 3a's `--workers 1` config-guard precedent: it asserts the uninstall
+   and the `cv2.aruco` smoke check live in the SAME `RUN` layer as the install.
+   The Dockerfile still builds only the Streamlit monolith — the api/ui split is
+   4a's job and was left alone.
 
 ## Slice 4a: Streamlit Thin Client + docker-compose
 
