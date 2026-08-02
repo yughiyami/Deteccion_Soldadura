@@ -2,8 +2,13 @@
 
 Spec: `inspection-api` — "Surface YOLO Endpoint", "Weld YOLO Endpoint".
 
-The route signatures are FINAL as of Slice 3a. Slice 3b swaps the injected
-`InferenceService` for the ONNX-backed one and touches nothing in this file.
+The route signatures are FINAL as of Slice 3a; Slice 3b kept them byte-for-byte
+and only swapped the injected `InferenceService` for the ONNX-backed router.
+
+One line inside `_run` did change: the reported backend now goes through
+`resolve_backend`, because `INFERENCE_BACKEND_SURFACE=pt` may put the two models
+on different engines and the envelope must name the one that actually ran.
+Services with only the Slice 3a flat `backend` attribute are unaffected.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ from api.services.inference_service import (
     MODELS,
     InferenceService,
     UnknownModelError,
+    resolve_backend,
 )
 
 router = APIRouter(prefix="/inference", tags=["inference"])
@@ -29,7 +35,7 @@ def _run(model: str, file: UploadFile, service: InferenceService) -> InferenceRe
     height, width = image.shape[:2]
     return InferenceResponse(
         model=model,
-        backend=service.backend,
+        backend=resolve_backend(service, model),
         image_width=width,
         image_height=height,
         detections=service.predict(model, image),

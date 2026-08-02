@@ -4,9 +4,8 @@ Three seams, deliberately small:
 
 ``get_settings``          every filesystem path (tests override this one).
 ``get_database``          a migrated, process-shared :class:`Database` per path.
-``get_inference_service`` the YOLO backend — a placeholder in Slice 3a, swapped
-                          for the ONNX implementation in Slice 3b WITHOUT
-                          touching any route signature.
+``get_inference_service`` the YOLO backend — ONNX Runtime by default since
+                          Slice 3b, `.pt` where `INFERENCE_BACKEND` says so.
 
 The database is cached per resolved path because :class:`api.storage.db.Database`
 owns the process-wide write lock; opening a second instance for the same file
@@ -17,16 +16,19 @@ concurrency").
 from __future__ import annotations
 
 import threading
-from typing import Dict
+from typing import Dict, Optional
 
 from fastapi import Depends
 
-from .services.inference_service import InferenceService, PlaceholderInferenceService
+from .services.inference_service import InferenceService, build_inference_service
 from .settings import Settings, settings_from_env
 from .storage import Database, open_database
 
 _DATABASES: Dict[str, Database] = {}
 _DATABASES_LOCK = threading.Lock()
+
+_INFERENCE_SERVICE: Optional[InferenceService] = None
+_INFERENCE_LOCK = threading.Lock()
 
 
 def get_settings() -> Settings:
@@ -45,8 +47,25 @@ def get_database(settings: Settings = Depends(get_settings)) -> Database:
 
 
 def get_inference_service() -> InferenceService:
-    """Slice 3b replaces this provider; the routes stay exactly as they are."""
-    return PlaceholderInferenceService()
+    """The process-wide inference router, built once from the environment.
+
+    Cached for the same reason the database is: the router owns the ONNX
+    sessions, and one shared `InferenceSession` per model is the whole point of
+    the "ONNX session concurrency" ADR. Rebuilding it per request would reload
+    the graph every time.
+    """
+    global _INFERENCE_SERVICE
+    with _INFERENCE_LOCK:
+        if _INFERENCE_SERVICE is None:
+            _INFERENCE_SERVICE = build_inference_service()
+        return _INFERENCE_SERVICE
+
+
+def reset_inference_service() -> None:
+    """Forget the cached router (test helper; also drops the ONNX sessions)."""
+    global _INFERENCE_SERVICE
+    with _INFERENCE_LOCK:
+        _INFERENCE_SERVICE = None
 
 
 def reset_database_cache() -> None:
@@ -62,4 +81,5 @@ __all__ = [
     "get_inference_service",
     "get_settings",
     "reset_database_cache",
+    "reset_inference_service",
 ]

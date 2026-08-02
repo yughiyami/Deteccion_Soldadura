@@ -2,10 +2,17 @@
 
 Spec: `inspection-api` — "Surface YOLO Endpoint", "Weld YOLO Endpoint".
 
-Slice 3a freezes the ROUTE and SCHEMA contract; the service behind it is a
-placeholder. Slice 3b swaps `api.dependencies.get_inference_service` for the
-real ONNX-backed implementation and MUST NOT need to touch these signatures —
-the override test below is what proves that.
+Slice 3a froze the ROUTE and SCHEMA contract behind a placeholder service.
+Slice 3b swapped `api.dependencies.get_inference_service` for the real
+ONNX-backed router without touching a single route signature — the override
+test at the bottom is what proves that.
+
+ONE assertion changed in 3b: the envelope now reports ``backend == "onnx"``
+instead of ``"placeholder"``, because the default provider really does run ONNX
+Runtime against `models/*.onnx` now. The response SHAPE is unchanged, so no
+client contract moved. Detections are asserted only as "a well-formed list":
+what the network actually finds is the parity suite's business, not this
+module's.
 """
 
 from __future__ import annotations
@@ -36,8 +43,10 @@ def test_valid_image_returns_the_detection_envelope(client, image, model) -> Non
     assert body["model"] == model
     assert body["image_width"] == 64 and body["image_height"] == 64
     assert isinstance(body["detections"], list)
-    # The placeholder is explicit about itself; Slice 3b reports "onnx".
-    assert body["backend"] == "placeholder"
+    # Slice 3a reported "placeholder" here; the real backend is ONNX Runtime.
+    assert body["backend"] == "onnx"
+    for detection in body["detections"]:
+        Detection.model_validate(detection)
 
 
 @pytest.mark.parametrize("model", MODELS)
@@ -86,3 +95,41 @@ def test_slice_3b_can_swap_the_service_without_touching_the_route(
     assert body["detections"][0]["bbox"] == [1.0, 2.0, 30.0, 40.0]
     # Response still validates against the frozen schema.
     InferenceResponse.model_validate(body)
+
+
+# --- Slice 3b: backend routing over the wire ------------------------------
+
+
+def test_a_per_model_pt_override_is_reported_per_model(api_app, client, image, monkeypatch):
+    """`INFERENCE_BACKEND_SURFACE=pt` must not relabel the weld response."""
+    from api.services import torch_service
+    from api.services.inference_service import build_inference_service
+
+    monkeypatch.setattr(
+        torch_service.TorchInferenceService, "predict", lambda self, model, img: []
+    )
+    router = build_inference_service(env={"INFERENCE_BACKEND_SURFACE": "pt"})
+    api_app.dependency_overrides[get_inference_service] = lambda: router
+
+    assert client.post("/inference/surface", files=upload(image)).json()["backend"] == "pt"
+    assert client.post("/inference/weld", files=upload(image)).json()["backend"] == "onnx"
+
+
+def test_a_missing_export_is_a_503_and_not_a_silent_pt_fallback(
+    api_app, client, image, monkeypatch
+):
+    from api.services.inference_service import build_inference_service
+    from api.services.model_catalog import ModelNotAvailableError
+
+    def missing(model):
+        raise ModelNotAvailableError("no ONNX export for 'weld'")
+
+    monkeypatch.setattr("api.services.onnx_service.load_model", missing)
+    api_app.dependency_overrides[get_inference_service] = lambda: build_inference_service(
+        env={}
+    )
+
+    response = client.post("/inference/weld", files=upload(image))
+
+    assert response.status_code == 503
+    assert "onnx" in response.json()["detail"].lower()

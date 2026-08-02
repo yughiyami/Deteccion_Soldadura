@@ -43,6 +43,12 @@ GC10-DET-Metallic-Surface-Defect-Datasets/
 LoHi-Weld-main.zip
 yolov8n.pt
 *.onnx
+# ...except the two served exports. ONNX Runtime is the PRIMARY inference path
+# (design.md "ONNX"), so the image must ship them next to the .pt fallback, and
+# the parity baseline is only meaningful against committed artifacts. Slice 5
+# overwrites both via `python scripts/export_onnx.py`.
+!models/surface_model.onnx
+!models/welding_model.onnx
 
 # Training Results
 runs/
