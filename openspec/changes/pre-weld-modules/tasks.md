@@ -63,18 +63,18 @@ Spec: `contaminant-detection`. Depends on: pytest scaffold (bundled here per cro
 
 Spec: `vgroove-metrology`. Depends on: pytest scaffold (1a.1, reused).
 
-- [ ] 1b.1 Add synthetic fixture generator: programmatically drawn V-groove images with known angle/gap + rendered ArUco markers (`tests/unit/fixtures/vgroove.py`), including noisy/rotated variants per Testing Strategy note.
-- [ ] 1b.2 RED/GREEN: blur gate via variance of Laplacian (`modules/vgroove/quality.py`). Cite: Blurry Image Detection.
-- [ ] 1b.3 RED/GREEN: ArUco detection + K (px/mm) calibration from known side length (`modules/vgroove/calibration.py`). Cite: Per-Image Calibration, both scenarios.
-- [ ] 1b.4 RED/GREEN: resolution gate K<5px/mm → NO MEDIBLE. Cite: Minimum Resolution Threshold.
-- [ ] 1b.5 RED/GREEN: ROI crop from required capture-time bounding box; grayscale→Gaussian→Canny(Otsu, ROI-scoped)→HoughLinesP (`modules/vgroove/edges.py`). Cite: Edge Detection and Line Extraction.
-- [ ] 1b.6 RED/GREEN: angular-separation line clustering (>20° threshold, rotation-agnostic, no slope-sign fallback) + bevel-vertex extrapolation (`modules/vgroove/clustering.py`). Cite: Line Clustering and Bevel-Vertex Extrapolation, both scenarios.
-- [ ] 1b.7 RED/GREEN: angle via `atan2` on fitted direction vectors + 55-65° acceptance range. Cite: Angle Computation via atan2 + Acceptance Range — Included Angle.
-- [ ] 1b.8 RED/GREEN: root-face edge detection in bounded band (`N = max(K*margin_mm, N_min_px=15)`), near-vertical ±15° tolerance, non-collinear-with-bevel check, single ×1.5 widen-retry (`modules/vgroove/root_face.py`). Cite: Root-Face Edge Detection for Gap Measurement, both scenarios.
-- [ ] 1b.9 RED/GREEN: root gap = horizontal distance at band's reference line, converted via K; 2.0-3.0mm acceptance range. Cite: Acceptance Range — Root Gap.
-- [ ] 1b.10 RED/GREEN: full NO MEDIBLE decision tree (blurry / no ArUco / low resolution / vertex not visible / root-face edges not found) + RECHAZADO vs NO MEDIBLE never-conflated invariant, returning `VGrooveResult`. Cite: RECHAZADO vs NO MEDIBLE Distinction, both scenarios.
-- [ ] 1b.11 REFACTOR: consolidate `modules/vgroove/__init__.py` public API (`inspect(capture, bbox) -> VGrooveResult`).
-- [ ] 1b.12 Verify fixture matrix: known angle/gap in-range and out-of-range cases, each NO MEDIBLE cause, shallow-bevel-angle root-face collinearity edge case, rotated-frame clustering case.
+- [x] 1b.1 Add synthetic fixture generator: programmatically drawn V-groove images with known angle/gap + rendered ArUco markers (`tests/unit/fixtures/vgroove.py`), including noisy/rotated variants per Testing Strategy note.
+- [x] 1b.2 RED/GREEN: blur gate via variance of Laplacian (`modules/vgroove/quality.py`). Cite: Blurry Image Detection.
+- [x] 1b.3 RED/GREEN: ArUco detection + K (px/mm) calibration from known side length (`modules/vgroove/calibration.py`). Cite: Per-Image Calibration, both scenarios.
+- [x] 1b.4 RED/GREEN: resolution gate K<5px/mm → NO MEDIBLE. Cite: Minimum Resolution Threshold.
+- [x] 1b.5 RED/GREEN: ROI crop from required capture-time bounding box; grayscale→Gaussian→Canny(Otsu, ROI-scoped)→HoughLinesP (`modules/vgroove/edges.py`). Cite: Edge Detection and Line Extraction.
+- [x] 1b.6 RED/GREEN: angular-separation line clustering (>20° threshold, rotation-agnostic, no slope-sign fallback) + bevel-vertex extrapolation (`modules/vgroove/clustering.py`). Cite: Line Clustering and Bevel-Vertex Extrapolation, both scenarios.
+- [x] 1b.7 RED/GREEN: angle via `atan2` on fitted direction vectors + 55-65° acceptance range. Cite: Angle Computation via atan2 + Acceptance Range — Included Angle.
+- [x] 1b.8 RED/GREEN: root-face edge detection in bounded band (`N = max(K*margin_mm, N_min_px=15)`), near-vertical ±15° tolerance, non-collinear-with-bevel check, single ×1.5 widen-retry (`modules/vgroove/root_face.py`). Cite: Root-Face Edge Detection for Gap Measurement, both scenarios.
+- [x] 1b.9 RED/GREEN: root gap = horizontal distance at band's reference line, converted via K; 2.0-3.0mm acceptance range. Cite: Acceptance Range — Root Gap.
+- [x] 1b.10 RED/GREEN: full NO MEDIBLE decision tree (blurry / no ArUco / low resolution / vertex not visible / root-face edges not found) + RECHAZADO vs NO MEDIBLE never-conflated invariant, returning `VGrooveResult`. Cite: RECHAZADO vs NO MEDIBLE Distinction, both scenarios.
+- [x] 1b.11 REFACTOR: consolidate `modules/vgroove/__init__.py` public API (`inspect(capture, bbox) -> VGrooveResult`).
+- [x] 1b.12 Verify fixture matrix: known angle/gap in-range and out-of-range cases, each NO MEDIBLE cause, shallow-bevel-angle root-face collinearity edge case, rotated-frame clustering case.
 
 **Size**: ~180-250 LOC. **Standalone PR**: Yes (design.md pre-split, confirmed). Parallel-safe with 1a (no shared code beyond scaffold).
 
