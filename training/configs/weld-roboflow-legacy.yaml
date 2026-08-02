@@ -1,0 +1,55 @@
+# Weld-defect model — the PRE-Slice-5 corpus, kept reproducible.
+#
+# This is what `train_model.py` did before task 5.3: a Roboflow download with a
+# seven-class taxonomy, which is what `models/welding_model.pt` currently emits
+# and what the `welding-inspection` spec's post-weld scenario enumerates.
+#
+# It is NOT the default any more (design "Retraining Slice" assigns the Kaggle
+# Welding Defect corpus to this model), but it stays here so the current weights
+# can be reproduced, and so an A/B against the Kaggle run is one flag away:
+#
+#     python train_model.py --dataset-config training/configs/weld-roboflow-legacy.yaml
+#
+# Requires ROBOFLOW_API_KEY.
+
+model: weld
+base_weights: yolov8n.pt
+run_name: welding_defect_model_roboflow
+project: runs/detect
+data_root: datasets
+imgsz: 640
+batch: 16
+patience: 10
+
+serving_taxonomy:
+  - Bad Welding
+  - Crack
+  - Excess Reinforcement
+  - Good Welding
+  - Porosity
+  - Spatters
+  - Undercut
+
+datasets:
+  roboflow_welding:
+    name: Welding Defect Detection (Roboflow Universe)
+    source: "roboflow:piticha/welding-owyo4/2"
+    format: yolo
+    classes:
+      - Bad Welding
+      - Crack
+      - Excess Reinforcement
+      - Good Welding
+      - Porosity
+      - Spatters
+      - Undercut
+    version: "workspace=piticha project=welding-owyo4 version=2"
+    split: null # ships the Roboflow export's own train/valid/test split
+    notes: >
+      Superseded by the Kaggle corpus for retraining; retained so the deployed
+      seven-class weights remain reproducible.
+
+stages:
+  - role: finetune
+    dataset: roboflow_welding
+    epochs: 50

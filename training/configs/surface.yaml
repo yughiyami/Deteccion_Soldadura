@@ -1,0 +1,88 @@
+# Surface-defect model — per-model dataset assignment (tasks 5.1, 5.2).
+#
+# Design "Retraining Slice": surface model = GC10-DET / NEU-DET surface classes.
+#
+# TAXONOMY DECISION (see docs/metrics.md, "Class Taxonomy Handling"):
+#   GC10-DET's 10 classes are the SERVING taxonomy — they are what the API
+#   reports and what the `welding-inspection` spec's "Operator uploads a
+#   base-material image" scenario enumerates.
+#   NEU-DET's 6 hot-rolled-strip classes are NOT a subset of them (only
+#   `Inclusion` is even nominally shared), so folding the two label sets
+#   together needs a lossy mapping — exactly the "forced merge that would
+#   collapse incompatible labels" the design rejects. NEU-DET is therefore used
+#   as a PRETRAINING / AUGMENTATION stage: it teaches the backbone steel-surface
+#   texture, and its detection head is discarded when stage 2 fine-tunes on
+#   GC10-DET. No NEU-DET label ever reaches a production response.
+#
+# `--stages finetune` reproduces the pre-Slice-5 behaviour of this script
+# exactly (GC10-DET only, 50 epochs).
+
+model: surface
+base_weights: yolov8n.pt
+run_name: surface_defect_model
+project: runs/detect
+data_root: datasets
+imgsz: 640
+batch: 16
+patience: 10
+
+serving_taxonomy:
+  - Punching
+  - Weld_line
+  - Crescent_gap
+  - Water_spot
+  - Oil_spot
+  - Silk_spot
+  - Inclusion
+  - Rolled_pit
+  - Crease
+  - Waist_folding
+
+datasets:
+  neu_det:
+    name: NEU-DET (NEU Surface Defect Database, detection annotations)
+    # Verify the slug against Kaggle before the run and record what resolved.
+    source: "kaggle:kaustubhdikshit/neu-surface-defect-database"
+    format: voc-xml
+    # NEU-DET's own taxonomy. Present so the pretrain stage can build a valid
+    # data.yaml — NOT a mapping onto the serving taxonomy.
+    classes:
+      - crazing
+      - inclusion
+      - patches
+      - pitted_surface
+      - rolled-in_scale
+      - scratches
+    version: null # TO BE FILLED IN AT TRAINING TIME (task 5.1)
+    split: null # TO BE FILLED IN AT TRAINING TIME (task 5.1)
+    notes: >
+      Pretraining/augmentation only. Its detection head is discarded before the
+      GC10-DET stage; these six labels are never served.
+  gc10_det:
+    name: GC10-DET (metallic surface defect dataset)
+    source: "kaggle:zhangyunsheng/defects-class-and-location"
+    format: voc-xml
+    classes:
+      - Punching
+      - Weld_line
+      - Crescent_gap
+      - Water_spot
+      - Oil_spot
+      - Silk_spot
+      - Inclusion
+      - Rolled_pit
+      - Crease
+      - Waist_folding
+    version: null # TO BE FILLED IN AT TRAINING TIME (task 5.1)
+    split: null # TO BE FILLED IN AT TRAINING TIME (task 5.1); legacy run used random 80/20, seed=42
+    notes: >
+      Defines the served taxonomy. This is the dataset the pre-Slice-5 script
+      already trained on, so before/after metrics are comparable class-by-class.
+
+stages:
+  - role: pretrain
+    dataset: neu_det
+    epochs: 30
+  - role: finetune
+    dataset: gc10_det
+    epochs: 50

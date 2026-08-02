@@ -1,0 +1,51 @@
+# Weld-defect model — per-model dataset assignment (tasks 5.1, 5.3).
+#
+# Design "Retraining Slice": weld model = Kaggle Welding Defect. This REPLACES
+# the Roboflow corpus `train_model.py` used before Slice 5; that corpus is kept
+# reproducible in `weld-roboflow-legacy.yaml`, not deleted.
+#
+# TAXONOMY NOTE — read before running (docs/metrics.md, "Class Taxonomy
+# Handling"): this dataset has THREE classes, while the deployed Roboflow model
+# emits seven. Switching corpora therefore NARROWS what the weld endpoint can
+# report, and the `welding-inspection` spec scenario "Operator uploads a
+# post-weld image" (which enumerates the seven Roboflow names, and the "Bad
+# Welding -> Cordon Irregular" report mapping) becomes stale the moment these
+# weights ship. That spec delta must be updated together with task 5.4.
+
+model: weld
+base_weights: yolov8n.pt
+run_name: welding_defect_model
+project: runs/detect
+data_root: datasets
+imgsz: 640
+batch: 16
+patience: 10
+
+# Exactly the class names as they appear in the dataset's own data.yaml —
+# confirm them at download time and correct here if upstream renamed anything.
+serving_taxonomy:
+  - Bad Weld
+  - Good Weld
+  - Defect
+
+datasets:
+  kaggle_welding_defect:
+    name: Welding Defect Object Detection (Kaggle)
+    # Verify the slug against Kaggle before the run and record what resolved.
+    source: "kaggle:sukmaadhiwijaya/welding-defect-object-detection"
+    # Ships in YOLO layout with its own data.yaml; no VOC conversion needed.
+    format: yolo
+    classes:
+      - Bad Weld
+      - Good Weld
+      - Defect
+    version: null # TO BE FILLED IN AT TRAINING TIME (task 5.1)
+    split: null # TO BE FILLED IN AT TRAINING TIME (task 5.1); dataset ships its own train/valid/test
+    notes: >
+      Defines the served taxonomy for the weld model. Three classes, not the
+      seven the Roboflow model emitted - see the taxonomy note above.
+
+stages:
+  - role: finetune
+    dataset: kaggle_welding_defect
+    epochs: 50
