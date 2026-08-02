@@ -240,13 +240,89 @@ both models.
 
 Spec: `welding-inspection` (Deployment requirement). Depends on: 3a, 3b.
 
-- [ ] 4a.1 Refactor `app.py` into a thin HTTP client: remove local model loading, CV calls, and DB access; call `api` endpoints via HTTP multipart.
-- [ ] 4a.2 Wire UI capture-time bounding-box guide (Module B ROI) and pattern selection (Module A) as client-side form inputs calling `/patterns`, `/vgroove`, `/contaminant`.
-- [ ] 4a.3 Wire NO MEDIBLE guided-recapture UI: display module-provided cause string verbatim (no hard-coded closed list), call `/recovery/{id}/attempt` and `/recovery/{id}/manual`. Cite: Guided Recapture on NO MEDIBLE, both scenarios.
-- [ ] 4a.4 Update `docker-compose.yml`: `api` + `ui` services, api command with `--workers 1`. Cite: Deployment scenario.
-- [ ] 4a.5 Verify: `docker-compose up --build` reaches both services; `ui` at `http://localhost:8501` calls `api` for all inference/ficha operations, no local inference remains in `ui` container.
+- [x] 4a.1 Refactor `app.py` into a thin HTTP client: remove local model loading, CV calls, and DB access; call `api` endpoints via HTTP multipart.
+- [x] 4a.2 Wire UI capture-time bounding-box guide (Module B ROI) and pattern selection (Module A) as client-side form inputs calling `/patterns`, `/vgroove`, `/contaminant`.
+- [x] 4a.3 Wire NO MEDIBLE guided-recapture UI: display module-provided cause string verbatim (no hard-coded closed list), call `/recovery/{id}/attempt` and `/recovery/{id}/manual`. Cite: Guided Recapture on NO MEDIBLE, both scenarios.
+- [x] 4a.4 Update `docker-compose.yml`: `api` + `ui` services, api command with `--workers 1`. Cite: Deployment scenario.
+- [x] 4a.5 Verify: `docker-compose up --build` reaches both services; `ui` at `http://localhost:8501` calls `api` for all inference/ficha operations, no local inference remains in `ui` container.
 
 **Size**: ~150-200 LOC. **Standalone PR**: Yes — pre-split from design.md's monolithic Slice 4 (rationale in forecast above).
+
+### 4a.2 — the ROI variant chosen: FIXED CAPTURE GUIDE (not a drawable canvas)
+
+`vgroove-metrology` and design.md step 4 allow either "operator-drawn" or "a
+fixed UI capture guide the joint must be placed within". This slice ships the
+GUIDE (`ui/capture_guide.py`), with one operator control: the guide's size as a
+fraction of the frame (default 60% x 50%, centred). Reasons, in operator terms:
+
+1. A drawable canvas (`streamlit-drawable-canvas`) is a bundled JS component
+   with its own Streamlit-version compatibility window — the only such
+   dependency in an otherwise pure-Python ui image whose entire point is being
+   thin, and one more thing to re-verify on every Streamlit bump.
+2. A drawn box needs display->native coordinate rescaling. A wrong factor does
+   not crash; it crops the wrong region and Module B answers "bevel vertex not
+   visible". That is a NO MEDIBLE the operator cannot diagnose and would burn
+   recapture attempts on.
+3. A fixed frame makes captures COMPARABLE: same ROI fraction, same ROI-scoped
+   Otsu histogram support, capture after capture.
+4. It matches the design's existing posture — the ArUco marker is already a
+   physical operator-placed reference; "align the joint inside the red frame" is
+   the same shop-floor gesture, done while looking at the part.
+
+The box is computed by a pure function (`guide_bbox`) and unit-tested without
+Streamlit; the UI only draws the rectangle over the preview with Pillow.
+
+### 4a — deviations recorded during apply
+
+1. **`Dockerfile` is now the `api` image; `Dockerfile.ui` is new.** Two files
+   rather than one multi-stage build: the images share no python dependencies
+   worth a common stage (api ~2 GB of onnxruntime + opencv-contrib +
+   ultralytics, ui = Streamlit + httpx), a shared base would only hand the ui
+   the api's `requirements.txt` — exactly the coupling this slice removes — and
+   Slice 3b's OpenCV guard asserts there is exactly ONE `pip install` RUN in
+   `Dockerfile`, which stays meaningful only while that file builds one image.
+   Verified against the built image: `deteccion_soldadura-ui` has
+   `httpx/pandas/pillow/streamlit` and nothing else; `import cv2`,
+   `onnxruntime`, `ultralytics`, `torch`, `weasyprint` and `fastapi` all raise
+   `ModuleNotFoundError` inside it.
+2. **`requirements-ui.txt` added and pinned** (streamlit, httpx, pillow,
+   pandas). `httpx` was already pinned in Slice 3a, so the client adds no new
+   dependency to the platform; the ui image never installs `requirements.txt`.
+3. **`INSPECTION_API_PUBLIC_URL` added.** The ficha PDF is a link the OPERATOR'S
+   BROWSER follows, and `http://api:8000` only resolves inside the compose
+   network. The client keeps calling the service name for every request and
+   renders `ficha_url` from the published address (compose sets
+   `http://localhost:8000`). Without this the Slice 4b download link would 404
+   in the browser on day one.
+4. **New guard test** `tests/integration/test_ui_thin_client_guard.py`, same
+   shape as 3a's `--workers 1` and 3b's OpenCV guards: it AST-parses `app.py`
+   and `ui/*.py` for forbidden imports (`cv2`, `ultralytics`, `onnxruntime`,
+   `sqlite3`, `torch`, `weasyprint`, `api`, `modules`) and asserts the compose
+   topology and the ui requirement set. Re-adding local inference "just for a
+   preview" fails the build.
+5. **`3a.9`'s skipped test now enforces.** `test_compose_api_service_delegates_to_the_entrypoint`
+   runs green: the api service is `command: ["/app/docker/api-entrypoint.sh"]`
+   and no uvicorn flag is repeated in compose.
+6. **The old `welding-app` service is gone**, along with the `.:/app` bind mount
+   that shadowed the image's contents. The api owns a named `api-data` volume
+   for the SQLite DB and pattern assets; the ui mounts nothing.
+7. **Streamlit's simulated metrics were deleted, not ported.** The Slice 3a/3b
+   endpoints return real measurements, so the `np.random.uniform` "dummy"
+   geometry/defectology values the monolith invented had no thin-client
+   equivalent and were removed rather than reproduced client-side.
+
+### 4a.5 — verification actually run (Docker 29.5.3, Compose v5.1.4)
+
+| Check | Result |
+|---|---|
+| `docker compose build ui` / `build api` | both exit 0; api layer cache preserved the 3b OpenCV fix |
+| `docker compose up --build -d` | `welding-api` Up (healthy), `welding-ui` Up; ports 8000/8501 published |
+| `curl http://localhost:8000/health` | `200 {"status":"ok","workers":1}` |
+| `curl http://localhost:8501` and `/_stcore/health` | `200` / `200` |
+| ui container import guard | `cv2`, `onnxruntime`, `ultralytics`, `torch`, `weasyprint`, `fastapi` all absent |
+| Streamlit script render (`AppTest`, in-container, live API) | no exception; sidebar health button returns "API OK (workers=1)"; the pattern selectbox is populated from `GET /patterns` |
+| End-to-end via `ui.api_client` inside `welding-ui` | `POST /patterns` -> 201; `GET /patterns` -> the new id; no-marker reference -> `HTTP 422: no ArUco marker in reference image — pattern not stored`; `POST /contaminant` -> RECHAZADO, global 5.44%, rule "global area rule (AWS D1.1, threshold=2.0%)"; no-marker capture -> NO MEDIBLE, cause `'reference marker not found in capture'`; 3x `POST /recovery/{id}/attempt` -> attempts 1,2,3 with `unlocked_manual` flipping true at 3; `POST /recovery/{id}/manual` -> APROBADO, provenance `manual` |
+| `pytest tests/unit tests/integration tests/parity` | 440 passed (398 before this slice, 42 new; zero regressions) |
 
 ## Slice 4b: WeasyPrint PDF Fichas + Native Deps
 

@@ -1,4 +1,10 @@
-# Use an official Python runtime as a parent image
+# `api` service image — FastAPI + ONNX Runtime + the CV modules (Slice 4a).
+#
+# Until Slice 4a this file built the Streamlit monolith. It now builds the API
+# ONLY: Streamlit moved to `Dockerfile.ui`, which shares none of the heavy
+# native stack below. The startup command is NOT written here — it lives in
+# `docker/api-entrypoint.sh`, the single source of truth for `--workers 1`
+# (see `api/runtime.py` and `tests/integration/test_api_workers_guard.py`).
 FROM python:3.11-slim
 
 # Set the working directory in the container
@@ -53,11 +59,15 @@ COPY . .
 # Copy models
 COPY models/ /app/models/
 
-# Expose port 8501 for Streamlit
-EXPOSE 8501
+# The startup command is the script, not a CMD written here: `--workers 1` is a
+# hard SQLite-concurrency constraint with exactly one source of truth.
+RUN chmod +x /app/docker/api-entrypoint.sh
 
-# Define environment variable
-ENV PYTHONUNBUFFERED=1
+# Expose port 8000 for the API
+EXPOSE 8000
 
-# Run streamlit when the container launches
-CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+# Define environment variables
+ENV PYTHONUNBUFFERED=1 \
+    INSPECTION_DATA_DIR=/app/data
+
+CMD ["/app/docker/api-entrypoint.sh"]
