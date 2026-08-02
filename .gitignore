@@ -52,3 +52,9 @@ runs/
 tunnel.log
 cloudflared.exe
 excel_analysis.txt
+
+# Inspection runtime data (SQLite WAL + pattern/annotated-image assets)
+data/
+*.db
+*.db-wal
+*.db-shm
