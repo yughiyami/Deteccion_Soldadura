@@ -1,0 +1,13 @@
+# `ui` service dependencies (Slice 4a).
+#
+# The Streamlit client does NO inference, NO computer vision and NO database
+# work — every operation is an HTTP call to the `api` service. So this image
+# must NOT contain opencv, onnxruntime, ultralytics, torch, weasyprint or
+# fastapi; `tests/integration/test_ui_thin_client_guard.py` asserts exactly that.
+#
+# Versions mirror the pins in requirements.txt where the two images share a
+# dependency, so the client and the server never disagree about the wire format.
+streamlit==1.52.2
+httpx==0.28.1
+pillow==11.3.0
+pandas==2.3.3

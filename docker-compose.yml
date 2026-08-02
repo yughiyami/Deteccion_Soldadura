@@ -1,17 +1,56 @@
-version: '3.8'
-
+# Two services (Slice 4a). Spec: `welding-inspection` — "Deployment".
+#
+#   api  FastAPI + ONNX Runtime + the CV modules + SQLite. Heavy image.
+#   ui   Streamlit thin client. Talks to `api` over HTTP and nothing else:
+#        no models, no OpenCV, no database mount.
+#
+# The api command is `docker/api-entrypoint.sh` and the uvicorn flags are NOT
+# repeated here. `--workers 1` is a hard SQLite-concurrency constraint (the
+# storage write lock is a process-scoped `threading.Lock`), and
+# `tests/integration/test_api_workers_guard.py` fails if this service stops
+# delegating to that script or if any non-1 worker count appears in this file.
 services:
-  welding-app:
-    build: .
-    container_name: welding-defect-app
-    # Eliminamos 'ports' porque Traefik ya maneja el tráfico.
-    # Si necesitas probar localmente, descoméntalo, pero en producción es mejor quitarlo.
-    # ports:
-    #   - 8501:8501
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: welding-api
+    command: ["/app/docker/api-entrypoint.sh"]
+    ports:
+      - "8000:8000"
     volumes:
-      - .:/app
+      # SQLite database, golden-pattern assets and annotated artifacts.
+      - api-data:/app/data
     environment:
       - PYTHONUNBUFFERED=1
-    # Comando importante para que Streamlit funcione bien tras un proxy
-    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0 --server.enableCORS=false --server.enableXsrfProtection=false
+      - INSPECTION_DATA_DIR=/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
     restart: unless-stopped
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    container_name: welding-ui
+    ports:
+      - "8501:8501"
+    environment:
+      - PYTHONUNBUFFERED=1
+      # Service-name DNS on the compose network; the client reads this env var.
+      - INSPECTION_API_URL=http://api:8000
+      # Where the OPERATOR'S BROWSER reaches the api — `api:8000` only resolves
+      # inside the compose network, and the ficha PDF is a link the user clicks.
+      # Change this to the published hostname behind a reverse proxy.
+      - INSPECTION_API_PUBLIC_URL=http://localhost:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  api-data:

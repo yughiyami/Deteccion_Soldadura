@@ -1,410 +1,664 @@
-import streamlit as st
-from ultralytics import YOLO
-import cv2
-import tempfile
-import os
-from PIL import Image
-import numpy as np
-import pandas as pd
-from datetime import datetime
-import uuid
-import fichas_config as fc
+"""Streamlit thin client for the welding-inspection platform (Slice 4a).
 
-# Configuración de la página
-st.set_page_config(
-    page_title="Sistema de Fichas Técnicas de Soldadura",
-    page_icon="📋",
-    layout="wide"
+Spec: `welding-inspection` — "Deployment": the `ui` service is a Streamlit
+process reachable at http://localhost:8501 that calls the `api` service for ALL
+inference, measurement, recovery and ficha operations.
+
+WHAT THIS FILE IS NOT ALLOWED TO DO
+-----------------------------------
+No model loading, no OpenCV, no ONNX Runtime, no database. Every operation is an
+HTTP call through `ui.api_client.ApiClient`; the only image handling left is
+Pillow, and only to draw the capture guide and read a frame's size.
+`tests/integration/test_ui_thin_client_guard.py` fails the build if that ever
+regresses.
+
+The four-step operator flow (Datos -> Inspeccion -> Validacion -> Reporte) is
+unchanged — this is a re-plumbing of where the work happens, not a UX redesign.
+
+Two behaviours are spec-load-bearing and must not be "tidied":
+
+* **NO MEDIBLE causes are printed VERBATIM** from the API response. There is no
+  translation table and no closed list of causes anywhere in this file: the
+  `measurement-recovery` taxonomy is explicitly non-exhaustive, so a new module
+  cause must reach the operator without a UI change.
+* **The golden-pattern 422 is shown as the operator-facing rejection it is**
+  (no ArUco marker in the reference frame), not as a generic failure. It is a
+  capture rejection, NOT a NO MEDIBLE, and it never enters the recovery flow.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import datetime
+
+import pandas as pd
+import streamlit as st
+from PIL import Image, ImageDraw
+
+import fichas_config as fc
+from ui.api_client import ApiClient, ApiError, api_base_url
+from ui.capture_guide import (
+    DEFAULT_HEIGHT_FRACTION,
+    DEFAULT_WIDTH_FRACTION,
+    format_rect,
+    guide_bbox,
 )
 
-# Estilos CSS personalizados
-st.markdown("""
+st.set_page_config(
+    page_title="Sistema de Fichas Tecnicas de Soldadura",
+    page_icon=":clipboard:",
+    layout="wide",
+)
+
+st.markdown(
+    """
 <style>
-    .main {
-        background-color: #0e1117;
-        color: #fafafa;
-    }
+    .main { background-color: #0e1117; color: #fafafa; }
     .stButton>button {
-        background-color: #ff4b4b;
-        color: white;
-        border-radius: 10px;
-        border: none;
-        padding: 10px 24px;
-        font-weight: bold;
-        width: 100%;
+        background-color: #ff4b4b; color: white; border-radius: 10px;
+        border: none; padding: 10px 24px; font-weight: bold; width: 100%;
     }
-    .stButton>button:hover {
-        background-color: #ff6b6b;
-    }
-    h1, h2, h3 {
-        color: #ff4b4b;
-        font-family: 'Helvetica Neue', sans-serif;
-    }
+    .stButton>button:hover { background-color: #ff6b6b; }
+    h1, h2, h3 { color: #ff4b4b; font-family: 'Helvetica Neue', sans-serif; }
     .report-box {
-        border: 1px solid #444;
-        padding: 20px;
-        border-radius: 10px;
-        background-color: #262730;
-        margin-bottom: 20px;
-    }
-    .metric-card {
-        background-color: #1e1e1e;
-        padding: 15px;
-        border-radius: 8px;
-        border-left: 5px solid #ff4b4b;
+        border: 1px solid #444; padding: 20px; border-radius: 10px;
+        background-color: #262730; margin-bottom: 20px;
     }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-# Inicializar Session State
-if 'ficha' not in st.session_state:
-    st.session_state.ficha = {
-        'id_cordon': str(uuid.uuid4())[:8].upper(),
-        'fecha': datetime.now().strftime("%Y-%m-%d %H:%M"),
-        'manual_data': {},
-        'auto_data': {},
-        'image_analyzed': False,
-        'step': 1
+NO_MEDIBLE = "NO MEDIBLE"
+STEPS = ["1. Datos de Entrada", "2. Inspeccion", "3. Validacion", "4. Reporte"]
+
+#: Manual-entry field sets, keyed exactly like the module result fields the API
+#: validates (`api.storage.recovery.evaluate_manual_value`).
+MANUAL_FIELDS = {
+    "vgroove": [
+        ("angle_deg", "Angulo incluido medido (grados)", 0.0, 180.0, 60.0),
+        ("root_gap_mm", "Separacion de raiz medida (mm)", 0.0, 50.0, 2.5),
+    ],
+    "contaminant": [
+        ("global_area_pct", "Area contaminada global medida (%)", 0.0, 100.0, 0.0),
+        ("critical_area_pct", "Area contaminada en subzona critica (%)", 0.0, 100.0, 0.0),
+    ],
+}
+
+
+# --------------------------------------------------------------------------
+# Session state
+# --------------------------------------------------------------------------
+
+def new_ficha() -> dict:
+    return {
+        "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "joint_id": None,
+        "manual_data": {},
+        "auto_data": {},
+        "measurements": {},  # kind -> latest API response
+        "recovery": {},  # measurement_id -> latest recovery state
+        "pattern_id": None,
+        "step": 1,
     }
 
-def reset_ficha():
-    st.session_state.ficha = {
-        'id_cordon': str(uuid.uuid4())[:8].upper(),
-        'fecha': datetime.now().strftime("%Y-%m-%d %H:%M"),
-        'manual_data': {},
-        'auto_data': {},
-        'image_analyzed': False,
-        'step': 1
-    }
 
-# Sidebar
-st.sidebar.title("🔧 Configuración")
-st.sidebar.markdown("---")
-confidence = st.sidebar.slider("Umbral de Confianza IA", 0.0, 1.0, 0.25, 0.05)
-model_path = st.sidebar.text_input("Ruta Modelo Soldadura (.pt)", "models/welding_model.pt")
-surface_model_path = st.sidebar.text_input("Ruta Modelo Superficie (.pt)", "models/surface_model.pt")
+if "ficha" not in st.session_state:
+    st.session_state.ficha = new_ficha()
 
-try:
-    model = YOLO(model_path)
-    st.sidebar.success(f"Modelo Soldadura: OK")
-except Exception as e:
-    st.sidebar.error(f"Error Modelo Soldadura: {e}")
+ficha = st.session_state.ficha
 
-try:
-    surface_model = YOLO(surface_model_path)
-    st.sidebar.success(f"Modelo Superficie: OK")
-except Exception as e:
-    st.sidebar.warning(f"Modelo Superficie no encontrado (usando dummy): {e}")
-    surface_model = None
+
+@st.cache_resource
+def get_client() -> ApiClient:
+    """One pooled HTTP client per Streamlit server process."""
+    return ApiClient()
+
+
+api = get_client()
+
+
+def remember_joint(response: dict) -> None:
+    """Every measurement response echoes the server-minted joint id."""
+    if response.get("joint_id"):
+        ficha["joint_id"] = response["joint_id"]
+
+
+def store_measurement(kind: str, response: dict) -> None:
+    ficha["measurements"][kind] = response
+    remember_joint(response)
+
+
+def upload_bytes(uploaded) -> bytes:
+    uploaded.seek(0)
+    return uploaded.read()
+
+
+# --------------------------------------------------------------------------
+# Sidebar — connection status only. No model paths: there are no local models.
+# --------------------------------------------------------------------------
+
+st.sidebar.title("Configuracion")
+st.sidebar.caption(f"API: {api_base_url()}")
+
+if st.sidebar.button("Comprobar conexion con la API"):
+    try:
+        health = api.health()
+        st.sidebar.success(
+            f"API OK (workers={health.get('workers')})"
+        )
+    except ApiError as exc:
+        st.sidebar.error(f"La API respondio {exc.status_code}: {exc.detail}")
+    except Exception as exc:  # network-level failure: wrong host, service down
+        st.sidebar.error(f"No se pudo contactar la API: {exc}")
 
 st.sidebar.markdown("---")
 if st.sidebar.button("Nueva Ficha"):
-    reset_ficha()
+    st.session_state.ficha = new_ficha()
     st.rerun()
 
-st.title("📋 Sistema de Gestión de Calidad de Soldadura")
+st.title("Sistema de Gestion de Calidad de Soldadura")
 
-# Progress Bar
-steps = ["1. Datos de Entrada", "2. Inspección", "3. Resultados", "4. Reporte"]
-current_step = st.session_state.ficha['step']
+current_step = ficha["step"]
 st.progress(current_step / 4)
-st.subheader(f"Paso {current_step}: {steps[current_step-1]}")
+st.subheader(f"Paso {current_step}: {STEPS[current_step - 1]}")
 
-# --- STEP 1: DATOS DE ENTRADA ---
+
+# --------------------------------------------------------------------------
+# Shared renderers
+# --------------------------------------------------------------------------
+
+def render_verdict(response: dict) -> None:
+    verdict = response.get("verdict", "?")
+    if verdict == NO_MEDIBLE:
+        # VERBATIM: whatever the module said, straight to the operator.
+        st.warning(f"{NO_MEDIBLE}: {response.get('cause')}")
+    elif verdict == "RECHAZADO":
+        st.error(f"RECHAZADO — reglas: {', '.join(response.get('fired_rules') or [])}")
+    else:
+        st.success("APROBADO")
+
+
+def render_recovery(kind: str, response: dict, *, pattern_id=None, bbox=None) -> None:
+    """Guided recapture for a NO MEDIBLE measurement.
+
+    Spec: `measurement-recovery` — "Guided Recapture on NO MEDIBLE",
+    "Recapture Attempt Limit", "Manual Inspector Entry".
+    """
+    measurement_id = response.get("measurement_id")
+    if not measurement_id:
+        return
+
+    state = ficha["recovery"].get(measurement_id, {})
+    attempts = state.get("attempts", 0)
+    unlocked = bool(state.get("unlocked_manual"))
+    # The cause shown is always the most recent one the modules produced.
+    cause = state.get("last_cause") or response.get("cause")
+
+    st.markdown("#### Recaptura guiada")
+    st.info(f"Causa diagnosticada por el modulo: **{cause}**")
+    st.caption(f"Intentos de recaptura usados: {attempts} de 3")
+
+    if not unlocked:
+        retry = st.file_uploader(
+            "Nueva captura corrigiendo la causa indicada",
+            type=["jpg", "jpeg", "png"],
+            key=f"retry_{measurement_id}",
+        )
+        if retry is not None and st.button(
+            "Reintentar medicion", key=f"retry_btn_{measurement_id}"
+        ):
+            try:
+                outcome = api.recovery_attempt(
+                    measurement_id,
+                    image_bytes=upload_bytes(retry),
+                    filename=retry.name,
+                    pattern_id=pattern_id,
+                    bbox=bbox,
+                )
+            except ApiError as exc:
+                st.error(f"La API rechazo la recaptura ({exc.status_code}): {exc.detail}")
+            else:
+                ficha["recovery"][measurement_id] = outcome
+                if outcome.get("verdict") != NO_MEDIBLE and outcome.get("measurement"):
+                    store_measurement(kind, outcome["measurement"])
+                    st.success("Medicion recuperada con la nueva captura.")
+                st.rerun()
+        return
+
+    st.warning(
+        "Se agotaron los 3 intentos de recaptura. Habilitada la carga manual del "
+        "inspector; el valor se evalua con las mismas reglas AWS D1.1 y queda "
+        "marcado con procedencia 'manual'."
+    )
+    with st.form(f"manual_{measurement_id}"):
+        values = {}
+        for key, label, low, high, default in MANUAL_FIELDS[kind]:
+            values[key] = st.number_input(
+                label, min_value=low, max_value=high, value=default, step=0.1
+            )
+        if st.form_submit_button("Registrar medicion manual"):
+            try:
+                record = api.recovery_manual(measurement_id, values)
+            except ApiError as exc:
+                st.error(f"Carga manual rechazada ({exc.status_code}): {exc.detail}")
+            else:
+                store_measurement(kind, {**record, "cause": None})
+                st.success(
+                    f"Registrada como {record.get('verdict')} "
+                    f"(procedencia: {record.get('provenance')})."
+                )
+                st.rerun()
+
+
+def render_measurement(kind: str, *, pattern_id=None, bbox=None) -> None:
+    response = ficha["measurements"].get(kind)
+    if not response:
+        return
+    render_verdict(response)
+    if response.get("verdict") == NO_MEDIBLE:
+        render_recovery(kind, response, pattern_id=pattern_id, bbox=bbox)
+
+
+def render_detections(payload: dict, caption: str) -> None:
+    detections = payload.get("detections") or []
+    st.caption(f"{caption} — motor: {payload.get('backend')}")
+    if not detections:
+        st.success("Sin detecciones.")
+        return
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Clase": det["class_name"],
+                    "Confianza": round(det["confidence"], 3),
+                    "Caja (x1,y1,x2,y2)": ", ".join(
+                        str(round(value, 1)) for value in det["bbox"]
+                    ),
+                }
+                for det in detections
+            ]
+        ),
+        use_container_width=True,
+    )
+
+
+def draw_capture_guide(image: Image.Image, bbox) -> Image.Image:
+    """Overlay the fixed capture guide so the operator can align the joint."""
+    preview = image.copy().convert("RGB")
+    x, y, width, height = bbox
+    draw = ImageDraw.Draw(preview)
+    thickness = max(2, min(preview.size) // 200)
+    draw.rectangle([x, y, x + width, y + height], outline=(255, 75, 75), width=thickness)
+    return preview
+
+
+# --------------------------------------------------------------------------
+# STEP 1 — Datos de entrada, patron dorado y contaminacion (Modulo A)
+# --------------------------------------------------------------------------
+
 if current_step == 1:
-    st.markdown("### 📝 Ingreso de Datos Manuales (Pre-Soldadura)")
-    
-    # --- SECCIÓN DE INSPECCIÓN DE SUPERFICIE ---
-    with st.expander("🔍 Inspección de Superficie (Pre-Soldadura)", expanded=True):
-        st.info("Cargue una imagen del material base para detectar contaminación (Óxido, Aceite, etc.)")
-        surf_file = st.file_uploader("Imagen Superficie", type=['jpg', 'png', 'jpeg'], key="surf_uploader")
-        
-        if surf_file:
-            surf_img = Image.open(surf_file).convert("RGB")
-            c1, c2 = st.columns(2)
-            c1.image(surf_img, caption="Superficie Material", use_container_width=True)
-            
-            if st.button("Analizar Superficie"):
-                if surface_model:
-                    res_surf = surface_model.predict(np.array(surf_img), conf=confidence)
-                    res_plotted_surf = res_surf[0].plot()
-                    c2.image(res_plotted_surf, caption="Detección de Contaminantes", use_container_width=True)
-                    
-                    # Contar defectos
-                    surf_boxes = res_surf[0].boxes
-                    surf_defects = []
-                    if len(surf_boxes) > 0:
-                        for box in surf_boxes:
-                            cls = int(box.cls[0])
-                            surf_defects.append(surface_model.names[cls])
-                    
-                    if surf_defects:
-                        st.error(f"Contaminación Detectada: {', '.join(set(surf_defects))}")
-                        st.session_state.ficha['manual_data']['condicion_superficial'] = f"RECHAZADO ({', '.join(set(surf_defects))})"
-                    else:
-                        st.success("Superficie Limpia")
-                        st.session_state.ficha['manual_data']['condicion_superficial'] = "ACEPTADO (Limpio)"
+    st.markdown("### Ingreso de Datos Manuales (Pre-Soldadura)")
+
+    with st.expander("Patron dorado (Modulo A)", expanded=True):
+        st.caption(
+            "El patron dorado es la referencia estadistica de material limpio. "
+            "Se selecciona uno existente o se captura uno nuevo."
+        )
+        filter_cols = st.columns(2)
+        material_filter = filter_cols[0].text_input("Filtrar por material", key="pat_material")
+        lote_filter = filter_cols[1].text_input("Filtrar por lote", key="pat_lote")
+
+        patterns = []
+        try:
+            patterns = api.list_patterns(material=material_filter, lote=lote_filter)
+        except ApiError as exc:
+            st.error(f"No se pudieron listar los patrones ({exc.status_code}): {exc.detail}")
+        except Exception as exc:
+            st.error(f"No se pudo contactar la API: {exc}")
+
+        if patterns:
+            labels = {
+                f"{p['material']} / {p['lote']} — {p['capture_date']} ({p['id'][:8]})": p["id"]
+                for p in patterns
+            }
+            chosen = st.selectbox("Patron dorado", list(labels))
+            ficha["pattern_id"] = labels[chosen]
+        else:
+            st.info("No hay patrones para ese filtro. Capture uno nuevo abajo.")
+
+        with st.form("new_pattern"):
+            st.markdown("**Capturar patron nuevo**")
+            ref_file = st.file_uploader(
+                "Imagen de referencia (debe contener el marcador ArUco)",
+                type=["jpg", "jpeg", "png"],
+                key="pattern_ref",
+            )
+            cols = st.columns(2)
+            new_material = cols[0].text_input("Material", key="new_pat_material")
+            new_lote = cols[1].text_input("Lote", key="new_pat_lote")
+            use_guide_roi = st.checkbox(
+                "Usar la guia de encuadre como ROI de inspeccion", value=True
+            )
+            if st.form_submit_button("Capturar patron"):
+                if ref_file is None or not new_material or not new_lote:
+                    st.error("Imagen, material y lote son obligatorios.")
                 else:
-                    st.warning("Modelo de superficie no cargado.")
+                    payload = upload_bytes(ref_file)
+                    roi = None
+                    if use_guide_roi:
+                        with Image.open(io.BytesIO(payload)) as reference:
+                            roi = format_rect(guide_bbox(*reference.size))
+                    try:
+                        record = api.create_pattern(
+                            image_bytes=payload,
+                            filename=ref_file.name,
+                            material=new_material,
+                            lote=new_lote,
+                            roi=roi,
+                        )
+                    except ApiError as exc:
+                        if exc.status_code == 422:
+                            # Capture-time ArUco rejection: tell the operator WHY
+                            # and what to do. This is not a NO MEDIBLE.
+                            st.error(
+                                "Captura de patron RECHAZADA por el modulo: "
+                                f"{exc.detail}"
+                            )
+                            st.info(
+                                "El patron no se guardo. Coloque el marcador ArUco "
+                                "completo y visible dentro del encuadre y repita la "
+                                "captura."
+                            )
+                        else:
+                            st.error(f"Error {exc.status_code}: {exc.detail}")
+                    else:
+                        ficha["pattern_id"] = record["id"]
+                        st.success(f"Patron capturado: {record['id']}")
+                        st.rerun()
+
+    with st.expander("Inspeccion de superficie (Pre-Soldadura)", expanded=True):
+        surf_file = st.file_uploader(
+            "Imagen de la superficie del material base",
+            type=["jpg", "jpeg", "png"],
+            key="surf_uploader",
+        )
+        if surf_file is not None:
+            st.image(surf_file, caption="Superficie material", use_container_width=True)
+            cols = st.columns(2)
+
+            if cols[0].button("Detectar contaminacion (Modulo A)"):
+                if not ficha["pattern_id"]:
+                    st.error("Seleccione o capture un patron dorado primero.")
+                else:
+                    try:
+                        response = api.inspect_contaminant(
+                            image_bytes=upload_bytes(surf_file),
+                            filename=surf_file.name,
+                            pattern_id=ficha["pattern_id"],
+                            joint_id=ficha["joint_id"],
+                        )
+                    except ApiError as exc:
+                        st.error(f"Error {exc.status_code}: {exc.detail}")
+                    else:
+                        store_measurement("contaminant", response)
+
+            if cols[1].button("Detectar defectos de superficie (YOLO)"):
+                try:
+                    payload = api.infer(
+                        "surface",
+                        image_bytes=upload_bytes(surf_file),
+                        filename=surf_file.name,
+                    )
+                except ApiError as exc:
+                    st.error(f"Error {exc.status_code}: {exc.detail}")
+                else:
+                    ficha["auto_data"]["surface_inference"] = payload
+
+        render_measurement("contaminant", pattern_id=ficha["pattern_id"])
+        if ficha["auto_data"].get("surface_inference"):
+            render_detections(
+                ficha["auto_data"]["surface_inference"], "Defectos de superficie"
+            )
 
     with st.form("manual_data_form"):
-        # Trazabilidad
         st.markdown("#### Ficha de Trazabilidad")
         cols = st.columns(3)
-        for i, field in enumerate(fc.TRAZABILIDAD_FIELDS["manual"]):
-            col = cols[i % 3]
-            with col:
+        for index, field in enumerate(fc.TRAZABILIDAD_FIELDS["manual"]):
+            with cols[index % 3]:
                 key = field["key"]
-                val = st.session_state.ficha['manual_data'].get(key)
+                value = ficha["manual_data"].get(key)
                 if field["type"] == "number":
-                    st.number_input(field["label"], key=key, step=field.get("step", 1.0), value=val if val else 0.0)
+                    st.number_input(
+                        field["label"], key=key, step=field.get("step", 1.0),
+                        value=value if value else 0.0,
+                    )
                 else:
-                    st.text_input(field["label"], key=key, value=val if val else "")
+                    st.text_input(field["label"], key=key, value=value or "")
 
         st.markdown("---")
-        # Geometría y Dimensionalidad (Manuales)
-        col1, col2 = st.columns(2)
-        with col1:
-            st.markdown("#### Geometría (Config)")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("#### Geometria (Config)")
             for field in fc.GEOMETRIA_FIELDS["manual"]:
                 key = field["key"]
-                val = st.session_state.ficha['manual_data'].get(key)
+                value = ficha["manual_data"].get(key)
                 if field["type"] == "number":
-                    st.number_input(field["label"], key=key, step=field.get("step", 1.0), value=val if val else 0.0)
+                    st.number_input(
+                        field["label"], key=key, step=field.get("step", 1.0),
+                        value=value if value else 0.0,
+                    )
                 else:
-                    st.text_input(field["label"], key=key, value=val if val else "")
-        
-        with col2:
+                    st.text_input(field["label"], key=key, value=value or "")
+        with right:
             st.markdown("#### Dimensionalidad (Datos)")
             for field in fc.DIMENSIONALIDAD_FIELDS["manual"]:
                 key = field["key"]
-                val = st.session_state.ficha['manual_data'].get(key)
+                value = ficha["manual_data"].get(key)
                 if field["type"] == "number":
-                    st.number_input(field["label"], key=key, step=field.get("step", 1.0), value=val if val else 0.0)
+                    st.number_input(
+                        field["label"], key=key, step=field.get("step", 1.0),
+                        value=value if value else 0.0,
+                    )
                 else:
-                    st.text_input(field["label"], key=key, value=val if val else "")
-        
+                    st.text_input(field["label"], key=key, value=value or "")
+
         st.markdown("---")
-        # Defectología (Manuales)
-        st.markdown("#### Defectología (Normativa)")
+        st.markdown("#### Defectologia (Normativa)")
         for field in fc.DEFECTOLOGIA_FIELDS["manual"]:
             key = field["key"]
-            val = st.session_state.ficha['manual_data'].get(key)
+            value = ficha["manual_data"].get(key)
             if field["type"] == "selectbox":
-                st.selectbox(field["label"], field["options"], key=key, index=field["options"].index(val) if val in field["options"] else 0)
+                options = field["options"]
+                st.selectbox(
+                    field["label"], options, key=key,
+                    index=options.index(value) if value in options else 0,
+                )
             else:
-                st.text_input(field["label"], key=key, value=val if val else "")
-        
-        # Campo extra para resultado de superficie
-        st.text_input("Condición Superficial (Auto)", key="condicion_superficial_display", 
-                      value=st.session_state.ficha['manual_data'].get('condicion_superficial', 'Pendiente'), disabled=True)
+                st.text_input(field["label"], key=key, value=value or "")
 
-        submitted = st.form_submit_button("Guardar y Continuar ➡️")
-        
-        if submitted:
-            # Save all manual inputs to session state
-            for field_list in [fc.TRAZABILIDAD_FIELDS["manual"], fc.GEOMETRIA_FIELDS["manual"], fc.DIMENSIONALIDAD_FIELDS["manual"], fc.DEFECTOLOGIA_FIELDS["manual"]]:
+        if st.form_submit_button("Guardar y Continuar"):
+            for field_list in (
+                fc.TRAZABILIDAD_FIELDS["manual"],
+                fc.GEOMETRIA_FIELDS["manual"],
+                fc.DIMENSIONALIDAD_FIELDS["manual"],
+                fc.DEFECTOLOGIA_FIELDS["manual"],
+            ):
                 for field in field_list:
-                    st.session_state.ficha['manual_data'][field["key"]] = st.session_state[field["key"]]
-            
-            st.session_state.ficha['step'] = 2
+                    ficha["manual_data"][field["key"]] = st.session_state[field["key"]]
+            ficha["step"] = 2
             st.rerun()
 
 
-# --- STEP 2: INSPECCIÓN ---
+# --------------------------------------------------------------------------
+# STEP 2 — Inspeccion: metrologia de la junta (Modulo B) + defectos de cordon
+# --------------------------------------------------------------------------
+
 elif current_step == 2:
-    st.markdown("### 👁️ Inspección y Detección")
-    
-    uploaded_file = st.file_uploader("Cargar Imagen del Cordón", type=['jpg', 'png', 'jpeg'])
-    
+    st.markdown("### Inspeccion y Deteccion")
+
+    st.caption(
+        "El encuadre fijo define el ROI que el Modulo B mide. Alinee la junta "
+        "dentro del recuadro rojo antes de capturar; no hay dibujo libre."
+    )
+    cols = st.columns(2)
+    width_fraction = cols[0].slider(
+        "Ancho de la guia (fraccion del encuadre)", 0.20, 1.0, DEFAULT_WIDTH_FRACTION, 0.05
+    )
+    height_fraction = cols[1].slider(
+        "Alto de la guia (fraccion del encuadre)", 0.20, 1.0, DEFAULT_HEIGHT_FRACTION, 0.05
+    )
+
+    uploaded_file = st.file_uploader(
+        "Cargar imagen de la junta / cordon", type=["jpg", "jpeg", "png"]
+    )
+
     if uploaded_file is not None:
-        image = Image.open(uploaded_file).convert("RGB")
-        st.image(image, caption="Imagen Original", use_container_width=True)
-        
-        if st.button("Ejecutar Análisis IA ⚡"):
-            with st.spinner('Analizando imagen y calculando métricas...'):
-                # Análisis YOLO
-                # Análisis YOLO
-                # Pasar imagen PIL directa para asegurar manejo correcto de canales RGB
-                results = model.predict(image, conf=confidence)
-                res_plotted = results[0].plot()
-                
-                # Guardar imagen procesada
-                st.session_state.ficha['processed_image'] = cv2.cvtColor(res_plotted, cv2.COLOR_BGR2RGB)
-                
-                # Extraer datos reales de detección
-                boxes = results[0].boxes
-                defect_counts = {}
-                detections = []
-                
-                if len(boxes) > 0:
-                    for box in boxes:
-                        cls = int(box.cls[0])
-                        name = model.names[cls]
-                        detections.append(name)
-                        defect_counts[name] = defect_counts.get(name, 0) + 1
-                
-                # --- SIMULACIÓN DE MÉTRICAS (Post-Procesamiento) ---
-                # En un sistema real, esto vendría de algoritmos de visión computacional específicos
-                
-                # Geometría
-                ancho_px = results[0].boxes.xywh[:, 2].mean() if len(boxes) > 0 else 0 # width in pixels (dummy)
-                # Conversión dummy px -> mm
-                ancho_mm = np.random.uniform(8.0, 12.0) 
-                
-                auto_data = {}
-                
-                # Llenar campos automáticos de Geometría
-                auto_data['ancho_promedio'] = f"{ancho_mm:.2f}"
-                auto_data['altura_refuerzo'] = f"{np.random.uniform(1.5, 3.0):.2f}"
-                auto_data['radio_curvatura'] = f"{np.random.uniform(5.0, 8.0):.2f}"
-                auto_data['simetria'] = f"{np.random.uniform(90, 100):.1f}"
-                auto_data['angulo_mojado_l'] = f"{np.random.uniform(130, 150):.1f}"
-                auto_data['angulo_mojado_r'] = f"{np.random.uniform(130, 150):.1f}"
-                auto_data['rugosidad'] = f"{np.random.uniform(0.5, 2.0):.2f}"
-                auto_data['secciones_criticas'] = "Ninguna" if len(boxes) == 0 else f"{len(boxes)} zonas"
+        payload = upload_bytes(uploaded_file)
+        with Image.open(io.BytesIO(payload)) as frame:
+            image_size = frame.size
+            bbox = guide_bbox(
+                *image_size,
+                width_fraction=width_fraction,
+                height_fraction=height_fraction,
+            )
+            preview = draw_capture_guide(frame, bbox)
 
-                # Llenar campos automáticos de Defectología
-                # Mapeo más robusto de clases (ajustar según las clases reales del modelo)
-                # Clases comunes: Porosity, Undercut, Crack, Lack of Fusion, Spatter, Burn Through
-                
-                def get_count(names_list):
-                    return sum(defect_counts.get(name, 0) for name in names_list)
+        st.image(
+            preview,
+            caption=f"Guia de encuadre (ROI enviado): {format_rect(bbox)}",
+            use_container_width=True,
+        )
+        ficha["auto_data"]["bbox"] = list(bbox)
 
-                auto_data['def_poros'] = f"{get_count(['Porosity', 'Poros', 'Poro'])} detectados"
-                auto_data['def_porosidad_lineal'] = "No detectada" if get_count(['Linear Porosity']) == 0 else "Detectada"
-                auto_data['def_socavado'] = f"{get_count(['Undercut', 'Socavado'])} zonas"
-                auto_data['def_grietas'] = f"{get_count(['Crack', 'Grieta'])} detectadas"
-                auto_data['def_falta_fusion'] = f"{get_count(['Lack of Fusion', 'Falta Fusion'])} zonas"
-                auto_data['def_exceso_refuerzo'] = f"{get_count(['Excess Reinforcement'])} zonas"
-                auto_data['def_mordeduras'] = f"{get_count(['Bite', 'Mordedura'])} detectadas"
-                auto_data['def_spatter'] = "Alto" if get_count(['Spatter']) > 5 else ("Bajo" if get_count(['Spatter']) > 0 else "Nulo")
-                auto_data['def_irregular'] = "Detectado" if get_count(['Irregular', 'Bad Bead', 'Bad Welding']) > 0 else "No detectado"
+        action_cols = st.columns(2)
+        if action_cols[0].button("Medir junta en V (Modulo B)"):
+            try:
+                response = api.inspect_vgroove(
+                    image_bytes=payload,
+                    filename=uploaded_file.name,
+                    bbox=bbox,
+                    joint_id=ficha["joint_id"],
+                )
+            except ApiError as exc:
+                st.error(f"Error {exc.status_code}: {exc.detail}")
+            else:
+                store_measurement("vgroove", response)
 
-                # Llenar campos automáticos de Dimensionalidad
-                auto_data['dim_ancho'] = auto_data['ancho_promedio']
-                auto_data['dim_altura'] = auto_data['altura_refuerzo']
-                auto_data['dim_angulo_l'] = auto_data['angulo_mojado_l']
-                auto_data['dim_angulo_r'] = auto_data['angulo_mojado_r']
-                auto_data['dim_uniformidad'] = "5%"
-                auto_data['dim_rectitud'] = "1 mm"
-                auto_data['dim_penetracion'] = "N/A (Visual)"
+        if action_cols[1].button("Detectar defectos de cordon (YOLO)"):
+            try:
+                ficha["auto_data"]["weld_inference"] = api.infer(
+                    "weld", image_bytes=payload, filename=uploaded_file.name
+                )
+            except ApiError as exc:
+                st.error(f"Error {exc.status_code}: {exc.detail}")
 
-                # Trazabilidad Automática
-                auto_data['id_cordon'] = st.session_state.ficha['id_cordon']
-                auto_data['mapa_defectos'] = str(defect_counts)
-                auto_data['aprobacion_final'] = "RECHAZADO" if len(boxes) > 0 else "ACEPTADO"
+    render_measurement("vgroove", bbox=tuple(ficha["auto_data"].get("bbox", ())) or None)
+    if ficha["auto_data"].get("weld_inference"):
+        render_detections(ficha["auto_data"]["weld_inference"], "Defectos de cordon")
 
-                st.session_state.ficha['auto_data'] = auto_data
-                st.session_state.ficha['image_analyzed'] = True
-                
-                st.session_state.ficha['step'] = 3
-                st.rerun()
-    
-    if st.button("⬅️ Volver"):
-        st.session_state.ficha['step'] = 1
+    nav = st.columns(2)
+    if nav[0].button("Volver"):
+        ficha["step"] = 1
+        st.rerun()
+    if nav[1].button("Continuar a Validacion"):
+        ficha["step"] = 3
         st.rerun()
 
-# --- STEP 3: RESULTADOS Y VALIDACIÓN ---
+
+# --------------------------------------------------------------------------
+# STEP 3 — Validacion humana
+# --------------------------------------------------------------------------
+
 elif current_step == 3:
-    st.markdown("### 📊 Resultados y Validación")
-    
-    col_img, col_info = st.columns([1, 1])
-    with col_img:
-        st.image(st.session_state.ficha['processed_image'], caption="Imagen Analizada", use_container_width=True)
-    
-    with col_info:
-        st.markdown("#### Resumen de Detección")
-        auto = st.session_state.ficha['auto_data']
-        st.info(f"Estado Sugerido: **{auto.get('aprobacion_final', 'PENDIENTE')}**")
-        
-        # Mostrar métricas clave
-        c1, c2 = st.columns(2)
-        c1.metric("Ancho Promedio", f"{auto.get('ancho_promedio', 0)} mm")
-        c2.metric("Altura Refuerzo", f"{auto.get('altura_refuerzo', 0)} mm")
-    
-    st.markdown("---")
-    st.markdown("#### Revisión de Datos Automáticos")
-    st.caption("Puede ajustar manualmente los valores si la detección fue imprecisa.")
-    
+    st.markdown("### Resultados y Validacion")
+
+    if not ficha["measurements"]:
+        st.info("Todavia no hay mediciones registradas para esta junta.")
+
+    for kind, label in (("contaminant", "Modulo A — Contaminacion"),
+                        ("vgroove", "Modulo B — Metrologia de junta")):
+        response = ficha["measurements"].get(kind)
+        if not response:
+            continue
+        st.markdown(f"#### {label}")
+        render_verdict(response)
+        summary = {
+            key: value
+            for key, value in response.items()
+            if key not in {"joint_id", "measurement_id"} and value is not None
+        }
+        st.table(pd.DataFrame(list(summary.items()), columns=["Campo", "Valor"]))
+        if response.get("verdict") == NO_MEDIBLE:
+            render_recovery(
+                kind,
+                response,
+                pattern_id=ficha["pattern_id"] if kind == "contaminant" else None,
+                bbox=tuple(ficha["auto_data"].get("bbox", ())) or None
+                if kind == "vgroove"
+                else None,
+            )
+        st.markdown("---")
+
     with st.form("validation_form"):
-        # Mostrar todos los campos automáticos para posible edición
-        tabs = st.tabs(["Geometría", "Defectología", "Dimensionalidad"])
-        
-        with tabs[0]:
-            for field in fc.GEOMETRIA_FIELDS["automatic"]:
-                key = field["key"]
-                st.text_input(field["label"], value=st.session_state.ficha['auto_data'].get(key, ""), key=f"val_{key}")
-        
-        with tabs[1]:
-            for field in fc.DEFECTOLOGIA_FIELDS["automatic"]:
-                key = field["key"]
-                st.text_input(field["label"], value=st.session_state.ficha['auto_data'].get(key, ""), key=f"val_{key}")
-                
-        with tabs[2]:
-            for field in fc.DIMENSIONALIDAD_FIELDS["automatic"]:
-                key = field["key"]
-                st.text_input(field["label"], value=st.session_state.ficha['auto_data'].get(key, ""), key=f"val_{key}")
-        
-        st.markdown("#### Validación Humana")
-        obs = st.text_area("Observaciones del Inspector", key="observaciones_finales")
-        veredicto = st.selectbox("Dictamen Final", ["APROBADO", "RECHAZADO"], index=0 if auto.get('aprobacion_final') == "ACEPTADO" else 1)
-        
-        if st.form_submit_button("Confirmar y Generar Reporte ➡️"):
-            # Actualizar datos con los valores del formulario (si se editaron)
-            for field_list in [fc.GEOMETRIA_FIELDS["automatic"], fc.DEFECTOLOGIA_FIELDS["automatic"], fc.DIMENSIONALIDAD_FIELDS["automatic"]]:
-                for field in field_list:
-                    st.session_state.ficha['auto_data'][field["key"]] = st.session_state[f"val_{field['key']}"]
-            
-            st.session_state.ficha['manual_data']['observaciones'] = obs
-            st.session_state.ficha['manual_data']['veredicto_final'] = veredicto
-            
-            st.session_state.ficha['step'] = 4
+        st.markdown("#### Validacion Humana")
+        observations = st.text_area("Observaciones del Inspector")
+        verdict = st.selectbox("Dictamen Final", ["APROBADO", "RECHAZADO"])
+        if st.form_submit_button("Confirmar y Generar Reporte"):
+            ficha["manual_data"]["observaciones"] = observations
+            ficha["manual_data"]["veredicto_final"] = verdict
+            ficha["step"] = 4
             st.rerun()
 
-    if st.button("⬅️ Volver a Inspección"):
-        st.session_state.ficha['step'] = 2
+    if st.button("Volver a Inspeccion"):
+        ficha["step"] = 2
         st.rerun()
 
-# --- STEP 4: REPORTE ---
-elif current_step == 4:
-    st.markdown("### 📑 Fichas Técnicas Generadas")
-    st.success("¡Proceso completado! Las fichas se han generado correctamente.")
-    
-    manual = st.session_state.ficha['manual_data']
-    auto = st.session_state.ficha['auto_data']
-    
-    # Función helper para mostrar ficha
-    def mostrar_ficha(titulo, fields_manual, fields_auto):
-        st.markdown(f"#### {titulo}")
-        data = {}
-        # Combinar manual y auto
-        for f in fields_manual:
-            data[f["label"]] = manual.get(f["key"], "-")
-        for f in fields_auto:
-            data[f["label"]] = auto.get(f["key"], "-")
-            
-        df = pd.DataFrame(list(data.items()), columns=["Campo", "Valor"])
-        st.table(df)
-    
-    tab_traz, tab_geom, tab_def, tab_dim = st.tabs(["Trazabilidad", "Geometría", "Defectología", "Dimensionalidad"])
-    
-    with tab_traz:
-        mostrar_ficha("Ficha de Trazabilidad", fc.TRAZABILIDAD_FIELDS["manual"], fc.TRAZABILIDAD_FIELDS["automatic"])
-        
-    with tab_geom:
-        mostrar_ficha("Ficha de Geometría de Cordón", fc.GEOMETRIA_FIELDS["manual"], fc.GEOMETRIA_FIELDS["automatic"])
-        
-    with tab_def:
-        mostrar_ficha("Ficha de Defectología", fc.DEFECTOLOGIA_FIELDS["manual"], fc.DEFECTOLOGIA_FIELDS["automatic"])
-        
-    with tab_dim:
-        mostrar_ficha("Ficha de Dimensionalidad", fc.DIMENSIONALIDAD_FIELDS["manual"], fc.DIMENSIONALIDAD_FIELDS["automatic"])
 
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("🔄 Nueva Inspección"):
-            reset_ficha()
-            st.rerun()
-    with col2:
-        st.download_button("📥 Descargar Reporte (CSV)", data="Simulacion de descarga CSV", file_name="reporte.csv")
+# --------------------------------------------------------------------------
+# STEP 4 — Reporte
+# --------------------------------------------------------------------------
+
+elif current_step == 4:
+    st.markdown("### Fichas Tecnicas Generadas")
+
+    manual = ficha["manual_data"]
+    auto = ficha["auto_data"]
+
+    def show_ficha(title, manual_fields, auto_fields) -> None:
+        st.markdown(f"#### {title}")
+        rows = {field["label"]: manual.get(field["key"], "-") for field in manual_fields}
+        rows.update(
+            {field["label"]: auto.get(field["key"], "-") for field in auto_fields}
+        )
+        st.table(pd.DataFrame(list(rows.items()), columns=["Campo", "Valor"]))
+
+    tabs = st.tabs(["Trazabilidad", "Geometria", "Defectologia", "Dimensionalidad"])
+    with tabs[0]:
+        show_ficha("Ficha de Trazabilidad", fc.TRAZABILIDAD_FIELDS["manual"],
+                   fc.TRAZABILIDAD_FIELDS["automatic"])
+    with tabs[1]:
+        show_ficha("Ficha de Geometria de Cordon", fc.GEOMETRIA_FIELDS["manual"],
+                   fc.GEOMETRIA_FIELDS["automatic"])
+    with tabs[2]:
+        show_ficha("Ficha de Defectologia", fc.DEFECTOLOGIA_FIELDS["manual"],
+                   fc.DEFECTOLOGIA_FIELDS["automatic"])
+    with tabs[3]:
+        show_ficha("Ficha de Dimensionalidad", fc.DIMENSIONALIDAD_FIELDS["manual"],
+                   fc.DIMENSIONALIDAD_FIELDS["automatic"])
+
+    st.markdown("---")
+    if ficha["joint_id"]:
+        st.markdown(
+            f"[Descargar ficha tecnica (PDF)]({api.ficha_url(ficha['joint_id'])})"
+        )
+        st.caption(
+            "La generacion del PDF la sirve el servicio api "
+            "(GET /fichas/{joint_id}.pdf); se completa en la Slice 4b."
+        )
+    else:
+        st.info("No hay mediciones asociadas: la ficha PDF se emite por junta medida.")
+
+    if st.button("Nueva Inspeccion"):
+        st.session_state.ficha = new_ficha()
+        st.rerun()

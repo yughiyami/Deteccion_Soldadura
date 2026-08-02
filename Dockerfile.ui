@@ -1,0 +1,41 @@
+# `ui` service image — Streamlit thin client (Slice 4a).
+#
+# WHY A SECOND DOCKERFILE INSTEAD OF A MULTI-STAGE `Dockerfile`
+# -------------------------------------------------------------
+# The two images share NO python dependencies worth a common stage: the api
+# image is ~2 GB of onnxruntime + opencv-contrib + ultralytics + (Slice 4b)
+# Pango/Cairo, and the ui image is Streamlit plus an HTTP client. A shared base
+# stage would only give the ui image the api's `requirements.txt`, which is
+# exactly the coupling this slice removes. Two files also keep the Slice 3b
+# OpenCV guard (`tests/integration/test_dockerfile_opencv_guard.py`, which
+# asserts there is EXACTLY ONE `pip install` RUN in `Dockerfile`) meaningful
+# instead of forcing it to reason about stages.
+#
+# The separation is verified, not asserted: `test_the_ui_image_does_not_install_
+# the_heavy_native_stack` fails if opencv/onnxruntime/ultralytics/weasyprint ever
+# appear in requirements-ui.txt, and the `libgl1`/`libglib2.0-0` native packages
+# the api image needs for OpenCV are deliberately absent below.
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# No apt packages: pure-python wheels only. If this ever needs libgl1, something
+# CV-shaped has leaked into the client.
+COPY requirements-ui.txt .
+RUN pip install --no-cache-dir -r requirements-ui.txt
+
+# Only what the client actually runs. Copying the repo wholesale would drag
+# `api/`, `modules/` and `models/` into the thin image.
+COPY app.py fichas_config.py ./
+COPY ui/ ./ui/
+
+EXPOSE 8501
+
+ENV PYTHONUNBUFFERED=1 \
+    INSPECTION_API_URL=http://api:8000
+
+CMD ["streamlit", "run", "app.py", \
+     "--server.port=8501", \
+     "--server.address=0.0.0.0", \
+     "--server.enableCORS=false", \
+     "--server.enableXsrfProtection=false"]
