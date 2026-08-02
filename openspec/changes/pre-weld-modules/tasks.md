@@ -426,15 +426,91 @@ CSS is `text-transform: uppercase`; the HTML carries the storage vocabulary
 
 Spec: `welding-inspection` (Mandatory Model Retraining). Independent; interfaces frozen once 1a/1b/3b land, but can start any time.
 
-- [ ] 5.1 Pin dataset versions/splits for reproducible comparison: GC10-DET + NEU-DET (surface), Kaggle Welding Defect Object Detection (weld); document exact version/commit/split in `docs/metrics.md`.
-- [ ] 5.2 Extend `train_surface_model.py` for per-model dataset assignment (surface = GC10-DET/NEU-DET classes only).
-- [ ] 5.3 Extend `train_model.py` for weld dataset (Kaggle Welding Defect classes only).
-- [ ] 5.4 Run both training jobs outside CI (local/Colab/Kaggle GPU); commit resulting `.pt` weights + re-export ONNX (re-run 3b.1 export for new weights).
-- [ ] 5.5 Document before/after metrics table (mAP50, mAP50-95, P, R per class) in `docs/metrics.md`. Cite: Mandatory Model Retraining scenario "Retraining completed".
-- [ ] 5.6 Verify CI config performs no training step, only tests against committed artifacts. Cite: "CI does not run training" scenario.
-- [ ] 5.7 Re-run 3b's parity test against retrained weights' new ONNX exports.
+- [x] 5.1 Pin dataset versions/splits for reproducible comparison: GC10-DET + NEU-DET (surface), Kaggle Welding Defect Object Detection (weld); document exact version/commit/split in `docs/metrics.md`.
+- [x] 5.2 Extend `train_surface_model.py` for per-model dataset assignment (surface = GC10-DET/NEU-DET classes only).
+- [x] 5.3 Extend `train_model.py` for weld dataset (Kaggle Welding Defect classes only).
+- [ ] 5.4 **BLOCKED — pending user decision.** Run both training jobs outside CI (local/Colab/Kaggle GPU); commit resulting `.pt` weights + re-export ONNX (re-run 3b.1 export for new weights).
+- [ ] 5.5 **BLOCKED — pending 5.4.** Document before/after metrics table (mAP50, mAP50-95, P, R per class) in `docs/metrics.md`. Cite: Mandatory Model Retraining scenario "Retraining completed".
+- [x] 5.6 Verify CI config performs no training step, only tests against committed artifacts. Cite: "CI does not run training" scenario.
+- [ ] 5.7 **BLOCKED — pending 5.4.** Re-run 3b's parity test against retrained weights' new ONNX exports.
 
 **Size**: ~150-250 LOC (scripts + docs; excludes weight binaries). **Standalone PR**: Yes.
+
+### 5.1-5.3, 5.6 — what actually landed (scaffolding only, no training run)
+
+Tasks 5.4/5.5/5.7 need a multi-hour supervised GPU job, several GB of downloads
+and a maintainer decision (see the weld taxonomy conflict below). They were NOT
+attempted. What this slice delivers is everything that makes running them later
+a one-command action, plus the guards that stop the wrong run:
+
+| Artifact | Role |
+|---|---|
+| `training/dataset_config.py` | Per-model dataset assignment as a validated schema. A cross-dataset class merge is UNEXPRESSIBLE: no remapping field exists, `class_map`/`merge_into` are rejected by name, and the single `finetune` stage's dataset must declare exactly the `serving_taxonomy`. |
+| `training/configs/{surface,weld,weld-roboflow-legacy}.yaml` | The three assignments, with `version: null # TO BE FILLED IN AT TRAINING TIME`. |
+| `training/runner.py` | Shared CLI, VOC->YOLO converter (moved out of `train_surface_model.py`), stage execution, publish-to-`model_catalog`-path. Every heavy import is lazy so `--dry-run` works on a host with no `ultralytics`. |
+| `train_surface_model.py` / `train_model.py` | `--dataset-config`, `--stages`, `--epochs`, `--batch`, `--device`, `--data-root`, `--dry-run`, `--require-pinned`, `--no-publish`. |
+| `docs/metrics.md` | Dataset Provenance (5.1), Class Taxonomy Handling, Before/After tables (5.5 placeholders), CI and Training (5.6). |
+| `scripts/run_retraining.md` | The 8-step runbook for 5.4/5.5/5.7. |
+| `tests/unit/test_training_dataset_config.py`, `tests/unit/test_training_cli.py`, `tests/integration/test_no_ci_training_guard.py` | 33 tests: schema invariants, CLI/plan behaviour, and the CI guard. No test trains anything. |
+
+**5.1 is half-done by construction.** The ASSIGNMENT is pinned and encoded; the
+exact version/commit/split HASHES are blank placeholders because no dataset has
+been downloaded in this repository. Fabricating them would produce a document
+that looks auditable and is not. `--require-pinned` exits 1 while they are blank.
+
+**NEU-DET is PRETRAINING/AUGMENTATION ONLY, never merged.** Its 6 hot-rolled
+classes are not nested in GC10-DET's 10 (only `Inclusion` is nominally shared),
+so a single-head run needs a lossy mapping — the exact "forced merge that would
+collapse incompatible labels" design.md rejects. The non-lossy alternative, a
+16-class union head, is also rejected: the `welding-inspection` scenario
+"Operator uploads a base-material image" enumerates the ten GC10-DET names as
+what the system SHALL report, so widening the served list is a spec change, not
+a training detail. NEU-DET therefore trains the backbone and its detection head
+is discarded before the GC10-DET fine-tune. Asserted, not just documented, by
+`test_neu_det_is_pretraining_only_and_never_reaches_the_served_labels`.
+
+**5.6 verified: there is no CI pipeline.** No `.github/workflows/`,
+`.gitlab-ci.yml`, `.circleci/`, `azure-pipelines.yml` or `Jenkinsfile`, so the
+"CI does not run training" invariant is trivially true. Recorded in
+`docs/metrics.md` ("CI and Training", including what a future CI config MUST NOT
+contain) and backed mechanically by `tests/integration/test_no_ci_training_guard.py`,
+which starts enforcing the moment a workflow file appears — the same posture as
+3a.9's guard, which sat skipped until 4a added an `api` service.
+
+### 5.3 — OPEN CONFLICT the maintainer must resolve before 5.4 (weld model)
+
+The Kaggle Welding Defect corpus has THREE classes (Bad Weld / Good Weld /
+Defect). The deployed Roboflow model emits SEVEN, and the `welding-inspection`
+MODIFIED requirement "Weld Defect Inspection" still says "retrained,
+Roboflow-based" and enumerates those seven plus the `Bad Welding -> Cordon
+Irregular` report mapping. Design assigns Kaggle; no merge is permitted; both
+cannot be true after 5.4. Options (a) retrain on Kaggle and amend the spec
+delta, (b) keep Roboflow via `weld-roboflow-legacy.yaml` and amend the design,
+(c) train both and decide with numbers — all three stay open, none is
+foreclosed. Full write-up in `docs/metrics.md`, "Class Taxonomy Handling".
+
+### 5.1-5.6 — deviations recorded during apply
+
+1. **A `training/` package was added** rather than growing two root-level
+   scripts. The VOC->YOLO converter was duplicated-by-fate between them (only
+   `train_surface_model.py` had one); sharing it is what makes 5.3 the same
+   mechanism as 5.2 instead of a parallel implementation.
+2. **The legacy Roboflow weld run was preserved, not deleted**
+   (`training/configs/weld-roboflow-legacy.yaml` + `train_welding_model()`), so
+   the currently committed weights stay reproducible while the conflict above is
+   open.
+3. **`--dry-run`/`--require-pinned` added beyond the task text.** Task 5.1 asks
+   for pinning; a flag that refuses to start an unpinned run is what makes the
+   pin load-bearing instead of decorative, and it is the only part of a training
+   script that can be tested for free.
+4. **Slice size exceeded the ~150-250 LOC forecast** (~1050 authored lines:
+   ~640 code/config/tests, ~410 docs). The docs are the deliverable for 5.1/5.6,
+   and the test/config split is what keeps the taxonomy rule mechanical.
+5. **`requirements-training.txt` added** (`kagglehub`, `scikit-learn`, pinned).
+   Both were UNDECLARED imports of the pre-existing `train_surface_model.py`.
+   They go in their own file, not `requirements.txt`, for the same reason
+   `requirements-ui.txt` exists: the `api` image must not carry dataset clients,
+   and training never runs in a container.
 
 ## Notes on Cross-Cutting Items
 

@@ -1,0 +1,17 @@
+# Retraining-only dependencies (Slice 5). NOT installed in any container.
+#
+# Training runs outside CI and outside Docker, on a machine with a GPU (spec:
+# "CI does not run training"). The `api` image must not carry dataset clients or
+# scikit-learn, so these live here instead of in `requirements.txt` — same
+# separation as `requirements-ui.txt`.
+#
+#     pip install -r requirements.txt -r requirements-training.txt
+#
+# `ultralytics` and `roboflow` come from `requirements.txt` (the API image needs
+# ultralytics for the `.pt` fallback backend); only what is training-exclusive
+# is listed below.
+
+# Kaggle dataset downloads: GC10-DET, NEU-DET, Kaggle Welding Defect.
+kagglehub==1.0.2
+# train/val splitting in the VOC->YOLO converter (training/runner.py).
+scikit-learn==1.9.0
