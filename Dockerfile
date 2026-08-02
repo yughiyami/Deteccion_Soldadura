@@ -10,10 +10,36 @@ FROM python:3.11-slim
 # Set the working directory in the container
 WORKDIR /app
 
-# Install system dependencies required for OpenCV and other libraries
-RUN apt-get update && apt-get install -y \
+# Native libraries. Two independent reasons, both load-bearing:
+#
+#   libgl1 / libglib2.0-0   OpenCV (Slice 3b) — `import cv2` fails without them.
+#
+#   the Pango/HarfBuzz set  WeasyPrint (Slice 4b, task 4b.4). WeasyPrint loads
+#                           these through ctypes AT RENDER TIME, not at import
+#                           time, so dropping one does not break the build or
+#                           `import weasyprint` — it breaks the first ficha an
+#                           operator downloads. `libgdk-pixbuf-2.0-0` is what
+#                           decodes the annotated JPEG/PNG artifacts the ficha
+#                           embeds. `libcairo2` is named by the design ADR;
+#                           WeasyPrint >= 53 renders PDF through pydyf rather
+#                           than cairo, so it is kept for the ADR's stated
+#                           contract and for gdk-pixbuf's own linkage, not
+#                           because write_pdf() calls into it.
+#                           `fonts-dejavu-core` is NOT cosmetic: with no font
+#                           installed the document renders as empty boxes.
+#
+# `tests/integration/test_dockerfile_weasyprint_guard.py` fails if any of them
+# is removed from this list.
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
+    libpango-1.0-0 \
+    libpangoft2-1.0-0 \
+    libharfbuzz0b \
+    libgdk-pixbuf-2.0-0 \
+    libcairo2 \
+    shared-mime-info \
+    fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the requirements file into the container

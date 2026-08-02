@@ -18,6 +18,10 @@ python-multipart==0.0.20
 
 # PDF ficha generation (needs Pango/Cairo/GDK native libs in the api image)
 weasyprint==69.0
+# The ficha template engine. Pinned explicitly rather than inherited: nothing
+# else in this stack declares Jinja2 as a hard dependency, so an unpinned
+# transitive copy could vanish on a rebuild and take ficha rendering with it.
+jinja2==3.1.6
 
 # Testing
 pytest==9.1.1

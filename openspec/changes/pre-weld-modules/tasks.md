@@ -328,13 +328,99 @@ Streamlit; the UI only draws the rectangle over the preview with Pillow.
 
 Spec: `welding-inspection` (Technical Report Generation), `inspection-api` (Ficha Generation Endpoint). Depends on: 2 (fichas table), 3a (endpoint), 3b (annotated-image artifacts).
 
-- [ ] 4b.1 Create `api/templates/ficha.html` (Jinja): Trazabilidad/Geometría/Defectología/Dimensionalidad sections.
-- [ ] 4b.2 RED/GREEN: `api/services/ficha_service.py` renders template with annotated images (by `data/artifacts/<joint_id>/` path), measured values vs thresholds, fired-rule attribution, NO MEDIBLE cause/diagnosis, provenance badges, AWS D1.1 clause refs.
-- [ ] 4b.3 Wire `GET /fichas/{joint_id}.pdf` to WeasyPrint render + persist `pdf_path`/`payload_json` to `fichas` table. Cite: Ficha Generation Endpoint scenario; Technical Report Generation, both scenarios.
-- [ ] 4b.4 Update `Dockerfile` (api service only): add Pango/Cairo/GDK native libs for WeasyPrint; confirm `ui` container has no PDF deps.
-- [ ] 4b.5 Verify: generated PDF byte-check (non-empty, valid PDF header) + presence of provenance and rule-attribution strings in rendered HTML before PDF conversion; run inside Linux `api` container per Testing Strategy execution-environment note.
+- [x] 4b.1 Create `api/templates/ficha.html` (Jinja): Trazabilidad/Geometría/Defectología/Dimensionalidad sections.
+- [x] 4b.2 RED/GREEN: `api/services/ficha_service.py` renders template with annotated images (by `data/artifacts/<joint_id>/` path), measured values vs thresholds, fired-rule attribution, NO MEDIBLE cause/diagnosis, provenance badges, AWS D1.1 clause refs.
+- [x] 4b.3 Wire `GET /fichas/{joint_id}.pdf` to WeasyPrint render + persist `pdf_path`/`payload_json` to `fichas` table. Cite: Ficha Generation Endpoint scenario; Technical Report Generation, both scenarios.
+- [x] 4b.4 Update `Dockerfile` (api service only): add Pango/Cairo/GDK native libs for WeasyPrint; confirm `ui` container has no PDF deps.
+- [x] 4b.5 Verify: generated PDF byte-check (non-empty, valid PDF header) + presence of provenance and rule-attribution strings in rendered HTML before PDF conversion; run inside Linux `api` container per Testing Strategy execution-environment note.
 
 **Size**: ~150-200 LOC. **Standalone PR**: Yes — pre-split from design.md's Slice 4.
+
+### 4b.5 — verification actually run (Docker 29.5.3, `deteccion_soldadura-api` rebuilt)
+
+The design's execution-environment note applies literally here: WeasyPrint is
+NOT installed on this Windows host (`ModuleNotFoundError: weasyprint`), so every
+PDF assertion runs in the Linux `api` container.
+
+| Check | Where | Result |
+|---|---|---|
+| `docker compose build api` (new apt layer) | host | exit 0; `OpenCV 4.10.0 with cv2.aruco OK` still printed, i.e. the 3b fix survived the layer change |
+| `pytest tests/unit/test_ficha_template.py tests/integration/test_api_fichas.py tests/integration/test_dockerfile_weasyprint_guard.py` | **container** | **36 passed, 0 skipped** |
+| same three files | host | 30 passed, 6 skipped (the 6 PDF tests skip; every template assertion still runs) |
+| Real `write_pdf()` bytes | container | 26 500 bytes, header `%PDF-1.7`, trailer `%%EOF`, 2 pages, sha256 `7c90d05b81ad…` |
+| Text extracted from those bytes (`pypdf`, installed ad hoc in a throwaway run) | container | `Trazabilidad`, `Geometría`, `Defectología`, `Dimensionalidad`, `RECHAZADO`, `APROBADO`, `AWS D1.1`, `5.44 %`, `60.00`, `2.50 mm`, `global area rule` all present in the rendered document |
+| HTML render asserted separately, BEFORE conversion | container + host | provenance (`auto`/`manual`), both fired-rule strings verbatim, the NO MEDIBLE cause, and every measured value present |
+| Annotated image really embedded | container | the same ficha rendered twice: `/Image` XObject absent without the file, present with it (proves `libgdk-pixbuf` decoded it instead of WeasyPrint silently dropping it) |
+| `pytest tests/unit tests/integration tests/parity` | host | 470 passed, 6 skipped (440 before this slice, 36 new of which 6 need WeasyPrint; zero regressions) |
+| `pytest tests/unit tests/integration tests/parity` | **container (canonical)** | **476 passed, 0 skipped** — parity included |
+
+Provenance renders as `AUTO`/`MANUAL` in the PDF text layer because the badge
+CSS is `text-transform: uppercase`; the HTML carries the storage vocabulary
+(`auto`/`manual`) verbatim, which is what task 4b.5 asks to assert pre-conversion.
+
+### 4b — deviations recorded during apply
+
+1. **NOTHING WRITES ANNOTATED IMAGES YET — real gap, reported not hidden.**
+   `data/artifacts/<joint_id>/` is reserved by `api/settings.py` and by the ADR
+   "Annotated-image location", and Slice 3a's `POST /contaminant` / `POST
+   /vgroove` responses were specified to return an "annotated URL" — but neither
+   Slice 3a's `inspection_service` nor Slice 3b's `onnx_service` ever produces or
+   persists an annotated frame, and no response schema carries such a URL. So
+   4b implements and tests the READER (`ficha_service.collect_images` +
+   the template's image block, verified against a real PNG written into the
+   artifacts directory by the test) and every generated ficha today prints
+   "Sin imágenes anotadas disponibles para esta junta." Producing the overlays
+   is a missing piece of 3a/3b, not of 4b; it needs its own task.
+2. **AWS references name the standard and the requirement area, NOT a clause
+   number.** No clause numbers exist anywhere in this repository:
+   `fichas_config.py` only lists "AWS D1.1" in a norm dropdown and the modules'
+   rule strings name the standard. Clause numbering also changed between D1.1
+   editions, so minting a "§5.15" here would put a citation an inspector may
+   repeat into a signed document on no authority. `ficha_service` therefore
+   defines four references (limpieza / ángulo incluido / abertura de raíz /
+   tolerancia dimensional) and the ficha footer states that the clause numbers
+   depend on the project's edition and require the responsible inspector's
+   confirmation. Filling exact numbers later is one line per entry.
+3. **Section content is Modules A/B's real measurements, not `fichas_config.py`'s
+   field list.** The four SECTION names come from that file (and from the spec);
+   the FIELDS do not, because they describe a post-weld bead (ancho, refuerzo,
+   ángulos de mojado, poros…) produced by code that never existed — Slice 4a
+   already deleted those `np.random` placeholders rather than porting them.
+   Mapping used: Trazabilidad = one audit line per measurement (id, timestamp,
+   provenance, verdict, full rule list, cause); Defectología = Module A's global
+   and critical-sub-zone contaminated area; Geometría = Module B's included
+   angle; Dimensionalidad = Module B's root gap plus the capture's px/mm
+   calibration K.
+4. **`api/storage/fichas.py` UPSERTs on `joint_id`.** Slice 2 made `joint_id` the
+   PRIMARY KEY, so one joint has one current ficha and a re-download refreshes
+   it. The audit trail is `measurements` (append-only, every NO MEDIBLE and its
+   cause included); the ficha is a RENDERING of that trail, and `payload_json`
+   snapshots exactly what was rendered.
+5. **A missing native stack is a 503, not a 500.** `PdfEngineUnavailableError`
+   (registered in `api/errors.py`) fires when WeasyPrint or its libraries cannot
+   be loaded — the request and the template are fine, the deployment is not.
+   This is also what lets `test_the_endpoint_no_longer_returns_501` run on the
+   bare Windows host.
+6. **`jinja2==3.1.6` pinned in `requirements.txt`.** Nothing else in the stack
+   declares Jinja2 as a hard dependency, so an unpinned transitive copy could
+   disappear on a rebuild and take ficha rendering with it.
+7. **`autoescape=True`, literally, not `select_autoescape(...)`.** The selector
+   returns a callable that decides per template name, which makes the invariant
+   unassertable and would stop escaping if the template were ever loaded under a
+   different extension. `cause` and `fired_rules` are module free text — this is
+   the injection surface a Judgment Day round flagged, and
+   `test_free_text_from_a_module_is_escaped_not_interpolated` keeps it theoretical.
+   Image `src` is a bare filename resolved against a server-owned `base_url`;
+   `normalize_images` DROPS (never repairs) any name with a separator, a `..`, or
+   a suffix outside `.png/.jpg/.jpeg`.
+8. **`fonts-dejavu-core` added alongside Pango/Cairo/GDK.** With no font
+   installed WeasyPrint still emits a valid PDF — of empty boxes. The guard test
+   `tests/integration/test_dockerfile_weasyprint_guard.py` treats it as a
+   required package like the libraries.
+9. **`libcairo2` is installed although WeasyPrint ≥ 53 renders through pydyf,
+   not cairo.** Kept because the design ADR names it explicitly and because
+   gdk-pixbuf links against it; documented in the Dockerfile so a future reader
+   does not mistake it for a live dependency of `write_pdf()`.
 
 ## Slice 5: Model Retraining
 
