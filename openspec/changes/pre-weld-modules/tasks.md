@@ -43,19 +43,19 @@ covering both frontend logic and container packaging changes.
 
 Spec: `contaminant-detection`. Depends on: pytest scaffold (bundled here per cross-cutting note).
 
-- [ ] 1a.1 Create `tests/unit/`, `tests/integration/`, `tests/parity/` dirs + `conftest.py` + `pytest.ini`/`pyproject` pytest config (cross-cutting scaffold, lands with 1a).
-- [ ] 1a.2 Add synthetic fixture generator: patches with known contamination % + golden-pattern images with/without rendered ArUco marker (`tests/unit/fixtures/contaminant.py`).
-- [ ] 1a.3 RED: write failing tests for BGR→Lab conversion + specular mask exclusion (`tests/unit/test_contaminant_pipeline.py`). Cite: Illumination Normalization and Specular Handling scenarios.
-- [ ] 1a.4 GREEN: implement `modules/contaminant/color.py` (`to_lab`, `specular_mask`, `illumination_normalize` — L-shift only, per ADR).
-- [ ] 1a.5 RED/GREEN: implement `modules/contaminant/signature.py` — `compute_signature(pattern_pixels) -> pattern_mean_lab, per-channel stats, σ_ΔE` computed once. Cite: Statistical Golden Pattern Signature, scenario "Signature computed from reference capture".
-- [ ] 1a.6 RED/GREEN: implement `modules/contaminant/alignment.py` — ArUco detection + homography, reprojection-error tolerance gate (default 2.0px). Cite: Spatial Alignment via ArUco Homography, all 4 scenarios.
-- [ ] 1a.7 RED/GREEN: implement ΔE2000 scalar deviance rule (`modules/contaminant/delta_e.py`): `deviant = ΔE2000(pixel, pattern_mean_lab) >= k*σ_ΔE`, k=2.5 default. Cite: Global Contaminated-Area Rule.
-- [ ] 1a.8 RED/GREEN: morphology (`MORPH_OPEN` 3x3 + `MORPH_CLOSE` 5x5) on deviant mask.
-- [ ] 1a.9 RED/GREEN: min-valid-area gate (`valid_area < 0.50*ROI_area` → NO MEDIBLE). Cite: "Insufficient valid area after specular exclusion" scenario.
-- [ ] 1a.10 RED/GREEN: global 2.0% + critical sub-zone 0.5% rules with rule attribution list (both may fire). Cite: Global Contaminated-Area Rule + Critical Sub-Zone Rule Near Bevel, scenario "Both rules fire".
-- [ ] 1a.11 RED/GREEN: implement 4-branch NO MEDIBLE decision tree (pattern not selected / marker not found / alignment tolerance exceeded / insufficient valid area) returning `ContaminantResult` dataclass (verdict, cause, fired_rules, global_area_pct, critical_area_pct). Cite: Spatial Alignment scenarios + design Interfaces/Contracts.
-- [ ] 1a.12 REFACTOR: consolidate `modules/contaminant/__init__.py` public API (`inspect(capture, pattern) -> ContaminantResult`); docstring assumptions (Assumptions & Limits section).
-- [ ] 1a.13 Verify full synthetic fixture matrix passes (known % contamination above/below 2.0% and 0.5%; both-rules-fire case; each NO MEDIBLE cause).
+- [x] 1a.1 Create `tests/unit/`, `tests/integration/`, `tests/parity/` dirs + `conftest.py` + `pytest.ini`/`pyproject` pytest config (cross-cutting scaffold, lands with 1a).
+- [x] 1a.2 Add synthetic fixture generator: patches with known contamination % + golden-pattern images with/without rendered ArUco marker (`tests/unit/fixtures/contaminant.py`).
+- [x] 1a.3 RED: write failing tests for BGR→Lab conversion + specular mask exclusion (`tests/unit/test_contaminant_pipeline.py`). Cite: Illumination Normalization and Specular Handling scenarios.
+- [x] 1a.4 GREEN: implement `modules/contaminant/color.py` (`to_lab`, `specular_mask`, `illumination_normalize` — L-shift only, per ADR).
+- [x] 1a.5 RED/GREEN: implement `modules/contaminant/signature.py` — `compute_signature(pattern_pixels) -> pattern_mean_lab, per-channel stats, σ_ΔE` computed once. Cite: Statistical Golden Pattern Signature, scenario "Signature computed from reference capture".
+- [x] 1a.6 RED/GREEN: implement `modules/contaminant/alignment.py` — ArUco detection + homography, reprojection-error tolerance gate (default 2.0px). Cite: Spatial Alignment via ArUco Homography, all 4 scenarios.
+- [x] 1a.7 RED/GREEN: implement ΔE2000 scalar deviance rule (`modules/contaminant/delta_e.py`): `deviant = ΔE2000(pixel, pattern_mean_lab) >= k*σ_ΔE`, k=2.5 default. Cite: Global Contaminated-Area Rule.
+- [x] 1a.8 RED/GREEN: morphology (`MORPH_OPEN` 3x3 + `MORPH_CLOSE` 5x5) on deviant mask.
+- [x] 1a.9 RED/GREEN: min-valid-area gate (`valid_area < 0.50*ROI_area` → NO MEDIBLE). Cite: "Insufficient valid area after specular exclusion" scenario.
+- [x] 1a.10 RED/GREEN: global 2.0% + critical sub-zone 0.5% rules with rule attribution list (both may fire). Cite: Global Contaminated-Area Rule + Critical Sub-Zone Rule Near Bevel, scenario "Both rules fire".
+- [x] 1a.11 RED/GREEN: implement 4-branch NO MEDIBLE decision tree (pattern not selected / marker not found / alignment tolerance exceeded / insufficient valid area) returning `ContaminantResult` dataclass (verdict, cause, fired_rules, global_area_pct, critical_area_pct). Cite: Spatial Alignment scenarios + design Interfaces/Contracts.
+- [x] 1a.12 REFACTOR: consolidate `modules/contaminant/__init__.py` public API (`inspect(capture, pattern) -> ContaminantResult`); docstring assumptions (Assumptions & Limits section).
+- [x] 1a.13 Verify full synthetic fixture matrix passes (known % contamination above/below 2.0% and 0.5%; both-rules-fire case; each NO MEDIBLE cause).
 
 **Size**: ~150-220 LOC. **Standalone PR**: Yes (design.md pre-split, confirmed).
 
