@@ -8,6 +8,7 @@ Layout::
     ids.py           server-side UUID minting and strict format validation
     patterns.py      golden-pattern CRUD (capture-time ArUco rejection)
     measurements.py  measurement writes, provenance, module-result adapter
+    fichas.py        generated-report history (one current ficha per joint)
     recovery.py      recapture attempt counter + manual-entry unlock (409)
 
 Two rules hold everywhere in this package:

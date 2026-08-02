@@ -1,0 +1,158 @@
+{#
+  Ficha técnica de inspección pre-soldadura (Slice 4b, task 4b.1).
+
+  Spec: `welding-inspection` — "Technical Report Generation".
+  Design: "PDF Fichas" — Trazabilidad / Geometría / Defectología /
+  Dimensionalidad, annotated images, measured values vs thresholds, fired-rule
+  attribution, NO MEDIBLE cause, provenance badges, AWS D1.1 references.
+
+  Section structure mined from the old Streamlit monolith's `fichas_config.py`;
+  the FIELDS are not, because they described a post-weld bead (ancho, refuerzo,
+  ángulos de mojado, poros...) measured by code that never existed — Slice 4a
+  deleted those simulated values rather than porting them. What this document
+  shows is what Modules A and B actually measure, laid out under the four
+  headings the spec fixes.
+
+  RENDERING RULES — do not relax:
+  * `autoescape` is ON (see `api/services/ficha_service.template_environment`).
+    `cause` and `fired_rules` are free text from the CV modules.
+  * NO `|safe` filter, anywhere.
+  * image `src` is a BARE FILENAME, resolved by WeasyPrint against the
+    server-owned `base_url`. Never build a URL from a data field.
+#}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Ficha técnica de inspección — junta {{ ficha.joint_id }}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 16mm 14mm 18mm 14mm;
+      @bottom-center {
+        content: "Ficha de inspección pre-soldadura — junta {{ ficha.joint_id }} — página " counter(page) " de " counter(pages);
+        font-family: sans-serif;
+        font-size: 7pt;
+        color: #555;
+      }
+    }
+    body { font-family: sans-serif; font-size: 9pt; color: #111; }
+    h1 { font-size: 15pt; margin: 0 0 2mm 0; }
+    h2 {
+      font-size: 11pt;
+      margin: 6mm 0 2mm 0;
+      padding-bottom: 1mm;
+      border-bottom: 1pt solid #333;
+    }
+    .subtitle { color: #555; font-size: 8pt; margin: 0 0 4mm 0; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 0.5pt solid #999; padding: 1.4mm 1.8mm; text-align: left; vertical-align: top; }
+    th { background: #eee; font-size: 8pt; text-transform: uppercase; letter-spacing: 0.3pt; }
+    td.numeric { white-space: nowrap; }
+    .empty { color: #666; font-style: italic; }
+    .badge {
+      display: inline-block;
+      padding: 0.3mm 1.4mm;
+      border: 0.5pt solid #444;
+      border-radius: 1mm;
+      font-size: 7.5pt;
+      text-transform: uppercase;
+      letter-spacing: 0.3pt;
+    }
+    .badge-auto { background: #e8eef7; }
+    .badge-manual { background: #fdf1d8; }
+    .verdict { font-weight: bold; white-space: nowrap; }
+    .verdict-APROBADO { color: #14622b; }
+    .verdict-RECHAZADO { color: #9b1c1c; }
+    .rules, .cause { margin: 0.8mm 0 0 0; font-size: 8pt; }
+    .rules ul { margin: 0.5mm 0 0 4mm; padding: 0; }
+    .cause { color: #7a4a06; }
+    .reference { font-size: 7.5pt; color: #444; }
+    .images { margin-top: 2mm; }
+    .images figure { display: inline-block; margin: 0 3mm 3mm 0; }
+    .images figcaption { font-size: 7.5pt; color: #444; }
+    .images .annotated { max-width: 82mm; max-height: 60mm; border: 0.5pt solid #999; }
+    .note { margin-top: 6mm; font-size: 7.5pt; color: #555; }
+  </style>
+</head>
+<body>
+
+  <h1>Ficha técnica de inspección pre-soldadura</h1>
+  <p class="subtitle">
+    Junta <strong>{{ ficha.joint_id }}</strong> ·
+    Generada {{ ficha.generated_at }} ·
+    Mediciones registradas: {{ ficha.measurement_count }} ·
+    Veredicto global:
+    <span class="verdict verdict-{{ ficha.overall_verdict }}">{{ ficha.overall_verdict }}</span>
+  </p>
+
+  {% for section in ficha.sections %}
+  <h2>{{ section.title }}</h2>
+  {% if section.rows %}
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 26%">Característica</th>
+        <th style="width: 14%">Valor medido</th>
+        <th style="width: 14%">Criterio de aceptación</th>
+        <th style="width: 10%">Veredicto</th>
+        <th style="width: 9%">Origen</th>
+        <th style="width: 27%">Atribución y referencia</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in section.rows %}
+      <tr>
+        <td>
+          {{ row.label }}
+          <div class="reference">Medición {{ row.measurement_id }} · {{ row.recorded_at }}</div>
+        </td>
+        <td class="numeric">{{ row.measured }}</td>
+        <td class="numeric">{{ row.threshold }}</td>
+        <td class="verdict verdict-{{ row.verdict }}">{{ row.verdict }}</td>
+        <td>
+          <span class="badge badge-{{ row.provenance }}">{{ row.provenance }}</span>
+        </td>
+        <td>
+          {% if row.fired_rules %}
+          <div class="rules">
+            Regla(s) aplicada(s):
+            <ul>
+              {% for rule in row.fired_rules %}
+              <li>{{ rule }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          {% if row.cause %}
+          <p class="cause">Causa NO MEDIBLE (diagnóstico): {{ row.cause }}</p>
+          {% endif %}
+          <div class="reference">{{ row.reference }}</div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Sin datos registrados para esta sección en la junta inspeccionada.</p>
+  {% endif %}
+  {% endfor %}
+
+  <h2>Imágenes anotadas</h2>
+  {% if ficha.images %}
+  <div class="images">
+    {% for image in ficha.images %}
+    <figure>
+      {# Bare filename only; resolved against the server-owned base_url. #}
+      <img class="annotated" src="{{ image.filename }}" alt="{{ image.label }}">
+      <figcaption>{{ image.label }}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">Sin imágenes anotadas disponibles para esta junta.</p>
+  {% endif %}
+
+  <p class="note">{{ clause_note }}</p>
+
+</body>
+</html>

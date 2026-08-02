@@ -14,6 +14,7 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from api.services.ficha_service import PdfEngineUnavailableError
 from api.services.images import InvalidImageError
 from api.services.inference_service import ModelNotAvailableError, UnknownModelError
 from api.services.pattern_service import (
@@ -48,6 +49,11 @@ _SELF_DESCRIBING = (
     # 503: the configured backend has no weights on disk. Deliberately an
     # error and not a silent switch to the other engine (task 3b.4).
     ModelNotAvailableError,
+    # 503: WeasyPrint's native Pango/Cairo/GDK libraries are missing from THIS
+    # deployment (Slice 4b). The request and the template are fine, the image is
+    # not — so it is an availability fault, never a 500 and never a silent
+    # "here is your empty PDF".
+    PdfEngineUnavailableError,
 )
 
 
