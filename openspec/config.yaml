@@ -1,0 +1,61 @@
+schema: spec-driven
+
+context: |
+  Project: deteccion_soldadura (Sistema de Gestion de Calidad de Soldadura con IA)
+  Tech stack: Python 3.11, Streamlit (app.py), Ultralytics YOLOv8 (models/*.pt),
+    OpenCV + Pillow (image processing), NumPy, Pandas, Roboflow (dataset source).
+  Deployment: Dockerfile (python:3.11-slim base) + docker-compose.yml, exposes
+    Streamlit on port 8501.
+  Architecture: monolithic Streamlit script (app.py) driving a guided workflow
+    (Datos -> Inspeccion -> Validacion -> Reporte). Two YOLOv8 inference models:
+    surface defect model (GC10-DET based, models/surface_model.pt) and welding
+    defect model (Roboflow-based, models/welding_model.pt / best.pt / best_1.pt).
+    fichas_config.py defines report field configuration for technical report
+    generation (Trazabilidad, Geometria, Defectologia, Dimensionalidad fichas).
+    train_model.py and train_surface_model.py are standalone training scripts,
+    not part of the runtime app.
+  Testing: No test framework detected. No pytest, no test files, no CI config
+    found. train_surface_model.py imports sklearn.train_test_split for dataset
+    splitting only — not a test suite.
+  Style: No linter/formatter config detected (no ruff, black, flake8, or
+    pyproject.toml found). Plain requirements.txt (ultralytics, roboflow,
+    streamlit, pillow, numpy).
+
+rules:
+  proposal:
+    - Include rollback plan for risky changes
+    - Classical-CV modules (contaminant detection, V-groove metrology) must
+      define explicit AWS D1.1 acceptance thresholds before implementation
+  specs:
+    - Use Given/When/Then for scenarios
+    - Use RFC 2119 keywords (MUST, SHALL, SHOULD, MAY)
+    - Reference AWS D1.1 clauses explicitly where acceptance rules apply
+  design:
+    - Include sequence diagrams for complex flows
+    - Document architecture decisions with rationale
+    - For the FastAPI + ONNX platform refactor, document the migration path
+      from the current Streamlit-monolith + .pt-weights architecture
+  tasks:
+    - Group by phase, use hierarchical numbering
+    - Keep tasks completable in one session
+  apply:
+    - Follow existing code patterns
+    tdd: false
+    test_command: ""
+  verify:
+    test_command: ""
+    build_command: "docker-compose build"
+    coverage_threshold: 0
+  archive:
+    - Warn before merging destructive deltas
+
+testing:
+  strict_tdd: false
+  test_runner: none
+  reason: >
+    No test framework, test files, or CI configuration exist in the
+    repository. Strict TDD cannot be enabled until a test runner (pytest
+    recommended) is introduced. Recommend adding pytest as a dev dependency
+    before or during the pre-weld-modules change, especially for the new
+    classical-CV modules (contaminant detection, V-groove metrology) which
+    are well suited to unit testing (deterministic image-processing logic).

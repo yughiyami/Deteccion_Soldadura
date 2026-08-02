@@ -1,0 +1,18 @@
+# pip constraints — partial OpenCV mitigation.
+#
+# pip CANNOT exclude a package via a constraints file; it can only pin the
+# version of a package that would be installed anyway. It also does NOT treat
+# opencv-python, opencv-python-headless, and opencv-contrib-python as mutually
+# exclusive, so a plain `pip install -r requirements.txt` can install all three
+# side-by-side into the same cv2/ namespace (verified via `pip install
+# --dry-run`: opencv-contrib-python-4.10.0.84 + opencv-python-5.0.0.93 pulled by
+# ultralytics + opencv-python-headless-4.10.0.84 pulled by roboflow).
+#
+# These pins only prevent VERSION DRIFT of the transitive bare/headless wheels;
+# they do NOT prevent them from being installed. Deterministic single-cv2
+# resolution requires an explicit post-install uninstall step (see design.md
+# "Dependencies: OpenCV package conflict" and the slice-1 Dockerfile task):
+#   pip install -r requirements.txt
+#   pip uninstall -y opencv-python opencv-python-headless
+opencv-python==4.10.0.84
+opencv-python-headless==4.10.0.84

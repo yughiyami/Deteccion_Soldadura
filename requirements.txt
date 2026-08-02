@@ -3,3 +3,17 @@ roboflow
 streamlit
 pillow
 numpy
+opencv-contrib-python==4.10.0.84
+
+# FastAPI platform / inference service
+fastapi
+uvicorn[standard]
+onnxruntime
+pydantic
+python-multipart
+
+# PDF ficha generation
+weasyprint
+
+# Testing
+pytest

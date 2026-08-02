@@ -1,0 +1,19 @@
+change: pre-weld-modules
+status: in-progress
+created: 2026-07-03
+description: >
+  Two classical-CV pre-weld inspection modules (contaminant detection via
+  golden-pattern color delta; V-groove metrology via Canny+Hough) with AWS
+  D1.1 acceptance rules, plus a FastAPI + ONNX platform refactor away from
+  the current Streamlit + .pt-weights monolith.
+
+dag:
+  proposal: complete
+  specs: complete
+  design: complete
+  tasks: complete
+  apply: pending
+  verify: pending
+  archive: pending
+
+next_recommended: sdd-apply
