@@ -39,6 +39,9 @@ PUBLIC_API_URL_ENV = "INSPECTION_API_PUBLIC_URL"
 #: seconds, not milliseconds, so the default httpx 5 s timeout is too tight.
 DEFAULT_TIMEOUT = 120.0
 
+#: Reads that must not stall a page render (status, options, limits).
+LIGHT_TIMEOUT = 5.0
+
 INFERENCE_MODELS = ("surface", "weld")
 
 Rect = Tuple[int, int, int, int]
@@ -97,7 +100,7 @@ class ApiClient:
 
     def health(self) -> Dict[str, Any]:
         """Liveness round-trip; the UI shows it in the sidebar."""
-        return self._request("GET", "/health")
+        return self._request("GET", "/health", timeout=LIGHT_TIMEOUT)
 
     # -- Requirement: Golden Pattern Management Endpoints -----------------
 
@@ -212,6 +215,47 @@ class ApiClient:
             "POST", f"/recovery/{measurement_id}/manual", json={"value": dict(value)}
         )
 
+    # -- pre-weld advisor -------------------------------------------------
+
+    def advisor_options(self) -> Dict[str, Any]:
+        """Materials, loads, contaminants and input limits the advisor accepts."""
+        return self._request("GET", "/advisor/options", timeout=LIGHT_TIMEOUT)
+
+    def recommend_preweld(
+        self,
+        *,
+        material: str,
+        load: str,
+        thickness_mm: float,
+        base_metal_temp_c: Optional[float] = None,
+        low_temperature_service: bool = False,
+        contaminant: Optional[str] = None,
+        galvanized: bool = False,
+    ) -> Dict[str, Any]:
+        """Advisory recommendation (JSON body). Never a substitute for a WPS.
+
+        Unknown optionals are omitted, not sent as null: ``base_metal_temp_c=0``
+        is a real reading and stays in the body.
+        """
+        body: Dict[str, Any] = {
+            "material": material,
+            "load": load,
+            "thickness_mm": thickness_mm,
+            "low_temperature_service": low_temperature_service,
+            "galvanized": galvanized,
+        }
+        if base_metal_temp_c is not None:
+            body["base_metal_temp_c"] = base_metal_temp_c
+        if contaminant is not None:
+            body["contaminant"] = contaminant
+        return self._request("POST", "/advisor/recommendation", json=body)
+
+    # -- acceptance criteria ----------------------------------------------
+
+    def acceptance_criteria(self) -> Dict[str, Any]:
+        """Limits Modules A and B evaluate against; the UI never hardcodes them."""
+        return self._request("GET", "/acceptance-criteria", timeout=LIGHT_TIMEOUT)
+
     # -- fichas -----------------------------------------------------------
 
     def ficha_url(self, joint_id: str) -> str:
@@ -241,6 +285,7 @@ __all__ = [
     "DEFAULT_API_URL",
     "DEFAULT_TIMEOUT",
     "INFERENCE_MODELS",
+    "LIGHT_TIMEOUT",
     "PUBLIC_API_URL_ENV",
     "ApiClient",
     "ApiError",

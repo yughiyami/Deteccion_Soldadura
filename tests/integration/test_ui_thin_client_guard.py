@@ -78,9 +78,23 @@ def test_app_never_loads_a_model_file():
 
 
 def test_the_ui_package_itself_stays_thin():
-    for path in sorted((REPO_ROOT / "ui").glob("*.py")):
+    """Recursive: `ui/components/` and `ui/views/` are part of the thin client."""
+    paths = sorted((REPO_ROOT / "ui").rglob("*.py"))
+    assert any(path.parent.name == "views" for path in paths), "subpackages not scanned"
+    for path in paths:
         offenders = _imported_roots(path.read_text(encoding="utf-8")) & FORBIDDEN_UI_IMPORTS
-        assert not offenders, f"{path.name} imports {sorted(offenders)}"
+        assert not offenders, f"{path.relative_to(REPO_ROOT)} imports {sorted(offenders)}"
+
+
+def test_no_ui_module_loads_a_model_file():
+    for path in sorted((REPO_ROOT / "ui").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        assert "YOLO(" not in text and ".onnx" not in text, path.name
+
+
+def test_the_dockerfile_copies_every_subpackage_the_app_imports():
+    """`COPY ui/ ./ui/` is recursive; a per-file COPY would miss new subpackages."""
+    assert "COPY ui/ ./ui/" in UI_DOCKERFILE.read_text(encoding="utf-8")
 
 
 # --- task 4a.4: two services ----------------------------------------------

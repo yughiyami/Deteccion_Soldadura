@@ -4,10 +4,13 @@ Este proyecto implementa un sistema integral para la detección y gestión de de
 
 ## 🚀 Características Principales
 
-*   **Flujo de Trabajo Guiado**: Proceso paso a paso (Datos -> Inspección -> Validación -> Reporte).
+*   **Consola de inspección en modo oscuro**: terminología técnica (ISO 6520-1 cuando existe equivalencia), indicadores geométricos (medidores angular y lineal) y criterios de aceptación tomados de la API.
+*   **Flujo de Trabajo Guiado** en cuatro pasos: 1. Trazabilidad y pre-soldeo, 2. Inspección, 3. Evaluación, 4. Dictamen e informe.
+*   **Asistente pre-soldeo** (Fase 2): recomienda consumible, parámetros eléctricos y precalentamiento a partir del material base, el espesor y el tipo de carga. Es orientativo y no sustituye un WPS calificado.
+*   **Filtro de color de manchas** (Fase 2): clasifica cada mancha detectada como óxido, aceite o no concluyente a partir del color, y lo contrasta con la clase del modelo (CONSISTENTE, CONTRADICHO, RECLASIFICADO o NO VERIFICADO; el color nunca confirma aceite, porque la magnetita también es oscura). Anota la detección; nunca la modifica.
 *   **Doble Inspección con IA**:
-    1.  **Modelo de Superficie**: Detecta contaminación previa (óxido, aceite, manchas).
-    2.  **Modelo de Soldadura**: Detecta defectos en el cordón (porosidad, grietas, socavado, etc.).
+    1.  **Modelo de Superficie**: Detecta indicaciones sobre la superficie del material base (manchas de agua, aceite y seda, inclusiones, pliegues, etc.). **No detecta óxido** (ver la nota más abajo).
+    2.  **Modelo de Soldadura**: Detecta indicaciones en el cordón (porosidad, grietas, socavado, etc.). Su salida son indicaciones, no un dictamen de aceptación.
 *   **Generación de Fichas Técnicas**: Automáticamente genera fichas de Trazabilidad, Geometría, Defectología y Dimensionalidad.
 *   **Despliegue Flexible**: Dockerizado y listo para desplegar en local o VPS.
 
@@ -24,7 +27,9 @@ Este proyecto implementa un sistema integral para la detección y gestión de de
 A continuación se presentan las métricas de rendimiento de los modelos entrenados e integrados en el sistema.
 
 ### 1. Modelo de Defectos de Superficie (GC10-DET)
-Este modelo analiza la chapa metálica antes de soldar para asegurar que la superficie esté limpia.
+Este modelo analiza la chapa metálica antes de soldar y señala discontinuidades superficiales.
+
+> **Corrección importante**: GC10-DET es un conjunto de imágenes en escala de grises y **no tiene clase de óxido**. Este modelo **no detecta óxido**, y un resultado sin detecciones no demuestra que la superficie esté limpia. La única evidencia de óxido proviene del filtro de color de manchas, que es una evidencia complementaria y no un detector entrenado. Sus umbrales **no están calibrados** con fotos reales y deben tratarse como provisionales. El fundamento está en [`docs/investigacion_fase2.md`](docs/investigacion_fase2.md).
 
 *   **Dataset**: GC10-DET (Public Dataset)
 *   **Clases Detectadas**:
@@ -97,7 +102,15 @@ Este modelo analiza el cordón de soldadura final para identificar fallos críti
 
 ### Estructura del Proyecto
 
-*   `app.py`: Aplicación principal (Streamlit).
+*   `app.py`: Punto de entrada de la consola (Streamlit); solo enruta los cuatro pasos.
+*   `ui/`: Cliente delgado de la API. Nunca importa OpenCV, la API ni los módulos de medición.
+    *   `ui/theme.py`: Única fuente de los colores del tema (con prueba de contraste WCAG).
+    *   `ui/views/`: Una vista por paso. `ui/components/`: Paneles reutilizables.
+    *   `ui/gauges.py`, `ui/markup.py`, `ui/terminology.py`: Medidores SVG, marcado HTML escapado y terminología técnica.
+*   `.streamlit/config.toml`: Tema oscuro de la consola (generado desde `ui/theme.py`).
+*   `api/`: API FastAPI (Módulos A y B, inferencia, asistente pre-soldeo, `GET /acceptance-criteria`).
+*   `modules/`: Lógica de dominio: `contaminant`, `vgroove`, `preweld_advisor` y `stain_color`.
+*   `docs/investigacion_fase2.md`: Investigación y fuentes de la Fase 2.
 *   `fichas_config.py`: Configuración de campos para los reportes.
 *   `train_surface_model.py`: Script para entrenar el modelo de superficie.
 *   `train_model.py`: Script para entrenar el modelo de soldadura.
