@@ -38,11 +38,33 @@ def test_summary_counts_indications_and_excludes_a_clean_bead():
     assert summary.engine == "ONNX Runtime"
 
 
-def test_summary_of_a_clean_bead_has_no_indications_and_no_maximum():
+def test_summary_of_a_located_bead_has_no_indications_and_no_maximum():
     summary = d.summarize(payload(det("Good Welding", 0.95)))
 
     assert summary.indications == 0
     assert summary.max_confidence is None
+    assert summary.weld_located is True
+
+
+def test_a_weld_localisation_never_counts_as_a_defect_or_as_evidence_of_acceptance():
+    summary = d.summarize(payload(det("Good Welding", 0.99), det("Crack", 0.4)))
+
+    assert summary.weld_located is True
+    assert summary.indications == 1
+    assert summary.max_confidence == pytest.approx(0.4)
+
+
+def test_summary_without_a_weld_localisation():
+    assert d.summarize(payload(det("Crack", 0.8))).weld_located is False
+    assert d.summarize(payload()).weld_located is False
+
+
+def test_the_weld_localisation_box_is_never_drawn_in_the_ok_colour():
+    from ui import theme
+
+    assert d.box_colour("Good Welding") != theme.OK
+    assert d.box_colour("Good Weld") != theme.OK
+    assert d.box_colour("Crack") != theme.OK
 
 
 def test_summary_of_an_empty_result():

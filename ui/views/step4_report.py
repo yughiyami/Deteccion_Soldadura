@@ -6,7 +6,8 @@ import pandas as pd
 import streamlit as st
 
 import fichas_config as fc
-from ui import dictamen, markup, state
+from ui import dictamen, ficha_report, markup, state
+from ui.api_client import ApiError
 
 _VERDICT_TONE = {"APROBADO": "ok", "RECHAZADO": "fail"}
 
@@ -70,6 +71,33 @@ def _validation(ficha, manual) -> None:
             st.error(decision.message)
 
 
+def _report(ficha) -> None:
+    """Build the PDF on the API from the data this session holds, then offer it."""
+    joint_id = ficha["joint_id"]
+    context = ficha_report.build_context(ficha)
+    if st.button("Generar ficha técnica (PDF)", key="build_ficha", type="primary"):
+        try:
+            pdf = state.client().build_ficha(joint_id, context)
+        except ApiError as exc:
+            st.error(f"Error {exc.status_code}: {exc.detail}")
+        except Exception as exc:  # unreachable host, refused connection
+            st.error(f"No se pudo generar la ficha: {exc}")
+        else:
+            ficha["report"] = {"pdf": pdf, "context": context, "joint_id": joint_id}
+    built = ficha.get("report")
+    if not built or built["joint_id"] != joint_id:
+        return
+    st.download_button(
+        "Descargar ficha técnica (PDF)",
+        data=built["pdf"],
+        file_name=f"ficha-{joint_id}.pdf",
+        mime="application/pdf",
+        key="download_ficha",
+    )
+    if built["context"] != context:
+        st.caption("La ficha generada no incluye los últimos cambios de la sesión. Vuelva a generarla.")
+
+
 def render() -> None:
     ficha = state.ficha()
     manual = ficha["manual_data"]
@@ -98,9 +126,14 @@ def render() -> None:
 
     st.divider()
     if ficha["joint_id"]:
+        _report(ficha)
         url = state.client().ficha_url(ficha["joint_id"])
-        st.markdown(f"[Descargar ficha técnica (PDF)]({url})")
-        st.caption("El PDF lo genera el servicio API (GET /fichas/{joint_id}.pdf).")
+        st.markdown(f"[Versión básica (solo mediciones almacenadas)]({url})")
+        st.caption(
+            "El PDF lo genera el servicio API. «Generar» incluye los datos de esta sesión "
+            "(registro ISO 17637, condiciones de observación, asistente, procedencia del modelo); "
+            "la versión básica solo incluye las mediciones guardadas."
+        )
     else:
         st.info("No hay mediciones asociadas: la ficha PDF se emite por cada junta medida.")
 

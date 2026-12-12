@@ -13,7 +13,7 @@ WELD_TABLE = {
     "Bad Welding": ("Discontinuidad morfológica", None),
     "Crack": ("Fisura", "100"),
     "Excess Reinforcement": ("Exceso de metal de soldadura", "502"),
-    "Good Welding": ("Cordón sin indicaciones", None),
+    "Good Welding": ("Cordón localizado", None),
     "Porosity": ("Porosidad", "2011 / 2012"),
     "Spatters": ("Salpicaduras", "602"),
     "Undercut": ("Mordedura", "5011 / 5012"),
@@ -42,9 +42,25 @@ def test_bad_welding_has_no_iso_code_by_client_requirement():
 def test_good_welding_is_not_a_discontinuity():
     entry = t.describe("Good Welding")
 
-    assert entry.kind == t.KIND_NO_INDICATION
+    assert entry.kind == t.KIND_WELD_LOCATION
     assert not t.is_indication("Good Welding")
     assert entry.iso_display == "No aplica"
+
+
+@pytest.mark.parametrize("name", ["Good Welding", "Good Weld"])
+def test_good_welding_is_only_a_weld_localisation_never_evidence_of_acceptance(name):
+    term = t.describe(name).term.lower()
+
+    assert term == "cordón localizado"
+    for claim in ("sin indicaciones", "correcto", "aprob", "acept", "sano", "libre"):
+        assert claim not in term
+
+
+def test_the_localisation_note_says_it_is_not_evidence_of_acceptance():
+    note = t.LOCALISATION_NOTE.lower()
+
+    assert "localiz" in note
+    assert "no es evidencia de aceptación" in note
 
 
 @pytest.mark.parametrize("name", [n for n in WELD_TABLE if n != "Good Welding"])
@@ -75,7 +91,7 @@ def test_lookup_ignores_surrounding_whitespace_and_case():
 
 
 def test_alias_names_of_the_retrained_weld_corpus_map_the_same_way():
-    assert t.describe("Good Weld").kind == t.KIND_NO_INDICATION
+    assert t.describe("Good Weld").kind == t.KIND_WELD_LOCATION
     assert t.describe("Bad Weld").term == "Discontinuidad morfológica"
 
 

@@ -20,16 +20,25 @@ class InvalidImageError(ValueError):
     http_status = 422
 
 
-def decode_upload(file: UploadFile) -> np.ndarray:
-    """Decode an `UploadFile` into an 8-bit 3-channel BGR array."""
+def read_upload(file: UploadFile) -> bytes:
+    """The raw uploaded bytes (what the image hash in the record is taken from)."""
     payload = file.file.read()
     if not payload:
         raise InvalidImageError("uploaded image is empty")
+    return payload
 
+
+def decode_bytes(payload: bytes) -> np.ndarray:
+    """Decode image bytes into an 8-bit 3-channel BGR array."""
     image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise InvalidImageError("uploaded file is not a decodable image")
     return image
+
+
+def decode_upload(file: UploadFile) -> np.ndarray:
+    """Decode an `UploadFile` into an 8-bit 3-channel BGR array."""
+    return decode_bytes(read_upload(file))
 
 
 def encode_png(image: np.ndarray) -> bytes:
@@ -39,4 +48,4 @@ def encode_png(image: np.ndarray) -> bytes:
     return buffer.tobytes()
 
 
-__all__ = ["InvalidImageError", "decode_upload", "encode_png"]
+__all__ = ["InvalidImageError", "decode_bytes", "decode_upload", "encode_png", "read_upload"]

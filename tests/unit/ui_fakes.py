@@ -113,8 +113,16 @@ class FakeApi:
 
     base_url = "http://fake-api:8000"
 
-    def __init__(self, *, down: bool = False, criteria=CRITERIA, advisor_error: Optional[ApiError] = None):
+    def __init__(
+        self,
+        *,
+        down: bool = False,
+        criteria=CRITERIA,
+        advisor_error: Optional[ApiError] = None,
+        ficha_error: Optional[ApiError] = None,
+    ):
         self.down, self.criteria, self.advisor_error = down, criteria, advisor_error
+        self.ficha_error = ficha_error
         self.calls: List[tuple] = []
 
     def _guard(self, name: str, *args: Any) -> None:
@@ -148,6 +156,12 @@ class FakeApi:
     def list_patterns(self, material=None, lote=None):
         self._guard("list_patterns")
         return []
+
+    def build_ficha(self, joint_id: str, context: Dict[str, Any]) -> bytes:
+        self._guard("build_ficha", joint_id, context)
+        if self.ficha_error:
+            raise self.ficha_error
+        return b"%PDF-1.7 fake"
 
     def ficha_url(self, joint_id: str) -> str:
         return f"http://localhost:8000/fichas/{joint_id}.pdf"

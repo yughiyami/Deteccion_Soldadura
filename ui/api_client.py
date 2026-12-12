@@ -259,8 +259,21 @@ class ApiClient:
     # -- fichas -----------------------------------------------------------
 
     def ficha_url(self, joint_id: str) -> str:
-        """Browser-facing ficha PDF URL (Slice 4b fills the body in)."""
+        """Browser-facing ficha PDF URL (stored measurements only, no session data)."""
         return f"{self.public_base_url}/fichas/{joint_id}.pdf"
+
+    def build_ficha(self, joint_id: str, context: Mapping[str, Any]) -> bytes:
+        """The ficha PDF including the data this session holds (JSON body).
+
+        Returns the PDF bytes. A non-2xx raises :class:`ApiError` with the API's
+        `detail` verbatim (404 unknown joint, 503 PDF engine unavailable).
+        """
+        response = self._client.request(
+            "POST", f"/fichas/{joint_id}.pdf", json=dict(context)
+        )
+        if response.status_code >= 400:
+            raise ApiError(response.status_code, _detail_of(response))
+        return response.content
 
 
 def _bbox_fields(bbox: Rect) -> Dict[str, Any]:

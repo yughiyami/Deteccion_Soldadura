@@ -6,7 +6,7 @@ import streamlit as st
 
 import fichas_config as fc
 from ui import state
-from ui.components import advisor_panel, ficha_fields, pattern_panel, surface_panel
+from ui.components import advisor_panel, ficha_fields, iso_record, pattern_panel, surface_panel
 
 
 def render() -> None:
@@ -35,6 +35,9 @@ def render() -> None:
     st.markdown("#### Defectología (normativa)")
     for field in fc.DEFECTOLOGIA_FIELDS["manual"]:
         ficha_fields.render_field(field, data)
+
+    st.divider()
+    iso_record.render()
 
     st.button(
         "Guardar y continuar a Inspección", key="next_2", type="primary",

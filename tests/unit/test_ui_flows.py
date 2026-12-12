@@ -213,9 +213,35 @@ def test_detections_show_kpis_term_iso_reference_and_say_once_it_is_not_a_defect
     assert text.count("No se evaluó ningún criterio de aceptación") == 1
     assert "defecto" not in text.lower().replace("defectología", "")
     frame = at.dataframe[0].value
-    assert list(frame["Indicación"]) == ["Fisura", "Cordón sin indicaciones"]
+    assert list(frame["Indicación"]) == ["Fisura", "Cordón localizado"]
     assert list(frame["Ref. ISO 6520-1"]) == ["100", "No aplica"]
     assert "91.0 %" in text  # the clean bead (99 %) is not an indication
+
+
+def test_a_lone_good_welding_detection_is_a_localisation_not_an_approval():
+    auto = {"weld_inference": fk.inference(fk.detection("Good Welding", 0.99), model="weld")}
+    text = page_text(make_app(step=2, auto=auto))
+
+    assert "Cordón localizado" in text
+    assert "no es evidencia de aceptación" in text
+    assert "Cordón sin indicaciones" not in text
+    assert 'class="ndt-banner ok"' not in text  # never the green "all good" treatment
+
+
+def test_no_detections_at_all_is_not_shown_as_approval_either():
+    auto = {"weld_inference": fk.inference(model="weld")}
+    text = page_text(make_app(step=2, auto=auto))
+
+    assert 'class="ndt-banner ok"' not in text
+
+
+def test_a_crack_next_to_a_located_bead_shows_no_localisation_banner():
+    auto = {"weld_inference": fk.inference(
+        fk.detection("Crack", 0.91), fk.detection("Good Welding", 0.99), model="weld")}
+    text = page_text(make_app(step=2, auto=auto))
+
+    assert 'class="ndt-banner ok"' not in text
+    assert "Cordón localizado" not in text  # the row label lives in the table, not in a banner
 
 
 # --- advisor ----------------------------------------------------------------------------
@@ -377,6 +403,77 @@ def test_no_precaution_without_a_recommendation():
     assert "fuera del rango recomendado" not in text
 
 
+# --- ISO 17637 record and viewing conditions (step 1) ------------------------------------------
+
+
+def test_step_one_offers_the_optional_iso_17637_inputs_empty_by_default():
+    at = make_app(step=1)
+
+    assert any("Registro de ensayo visual" in e.label for e in at.expander)
+    assert at.text_input(key="fld_fabricante_componente").value == ""
+    assert at.text_input(key="fld_inspector_nombre").value == ""
+    assert at.selectbox(key="fld_nivel_calidad").value == "No especificado"
+    assert at.selectbox(key="fld_norma").value == "No especificada"
+    for key in ("fld_iluminancia_lx", "fld_distancia_observacion_mm", "fld_angulo_observacion_deg", "fld_espesor_mm"):
+        assert at.number_input(key=key).value is None, key
+    assert not at.exception
+
+
+def test_nothing_is_recorded_as_a_reading_until_the_operator_types_one():
+    at = make_app(step=1)
+
+    assert at.session_state["ficha"]["manual_data"]["iluminancia_lx"] is None
+    assert "fuera de ISO 17637" not in page_text(at)
+
+
+def test_low_illuminance_raises_a_precaution_and_never_blocks_the_flow():
+    at = make_app(step=1)
+    at.number_input(key="fld_iluminancia_lx").set_value(120.0).run()
+
+    text = page_text(at)
+    assert "Condiciones de observación fuera de ISO 17637" in text
+    assert "120" in text
+    assert at.button(key="next_2").disabled is False
+    assert not at.exception
+
+
+def test_far_viewing_distance_and_shallow_angle_each_raise_a_precaution():
+    at = make_app(step=1)
+    at.number_input(key="fld_distancia_observacion_mm").set_value(900.0).run()
+    at.number_input(key="fld_angulo_observacion_deg").set_value(10.0).run()
+
+    text = page_text(at)
+    assert "Distancia de observación de 900 mm" in text
+    assert "Ángulo de observación de 10°" in text
+
+
+def test_compliant_viewing_conditions_raise_no_precaution():
+    at = make_app(step=1)
+    at.number_input(key="fld_iluminancia_lx").set_value(500.0).run()
+    at.number_input(key="fld_distancia_observacion_mm").set_value(400.0).run()
+    at.number_input(key="fld_angulo_observacion_deg").set_value(45.0).run()
+
+    assert "fuera de ISO 17637" not in page_text(at)
+
+
+def test_the_viewing_condition_precaution_is_repeated_in_the_evaluation_step():
+    text = page_text(make_app(step=3, manual={"iluminancia_lx": 120.0}))
+
+    assert "Condiciones de observación fuera de ISO 17637" in text
+
+
+def test_the_iso_inputs_survive_leaving_and_coming_back_to_step_one():
+    at = make_app(step=1)
+    at.text_input(key="fld_inspector_nombre").set_value("A. Rojas").run()
+    at.selectbox(key="fld_nivel_calidad").select("C").run()
+    at.number_input(key="fld_espesor_mm").set_value(10.0).run()
+
+    manual = at.session_state["ficha"]["manual_data"]
+    assert manual["inspector_nombre"] == "A. Rojas"
+    assert manual["nivel_calidad"] == "C"
+    assert manual["espesor_mm"] == 10.0
+
+
 # --- step 4 --------------------------------------------------------------------------------
 
 
@@ -393,6 +490,48 @@ def test_the_report_links_the_pdf_and_records_the_dictamen():
 
     assert at.session_state["ficha"]["manual_data"]["veredicto_final"] == "RECHAZADO"
     assert "Dictamen confirmado: RECHAZADO" in page_text(at)
+
+
+def build_button(at):
+    return at.button(key="build_ficha")
+
+
+def test_the_report_step_builds_the_pdf_from_the_session_and_offers_the_download():
+    api = fk.FakeApi()
+    at = make_app(
+        api, step=4, measurements={"vgroove": fk.VGROOVE_OK},
+        manual={"inspector_nombre": "A. Rojas", "iluminancia_lx": 120.0, "tipo_junta": "A tope"},
+        auto={"weld_inference": fk.inference(fk.detection("Good Welding", 0.99), model="weld")},
+    )
+
+    assert build_button(at).label == "Generar ficha técnica (PDF)"
+    build_button(at).click().run()
+
+    sent = [c for c in api.calls if c[0] == "build_ficha"]
+    assert len(sent) == 1
+    _, joint_id, context = sent[0]
+    assert joint_id == "J-1"
+    assert context["inspection"]["inspector_name"] == "A. Rojas"
+    assert context["inspection"]["joint_type"] == "A tope"
+    assert context["capture_conditions"] == {"illuminance_lx": 120.0}
+    assert [run["model"] for run in context["inferences"]] == ["weld"]
+    assert at.get("download_button"), "the generated PDF must be offered for download"
+    assert not at.exception
+
+
+def test_a_pdf_failure_is_shown_verbatim_and_offers_no_download():
+    api = fk.FakeApi(ficha_error=ApiError(503, "PDF rendering is unavailable: no Pango"))
+    at = make_app(api, step=4, measurements={"vgroove": fk.VGROOVE_OK})
+    build_button(at).click().run()
+
+    assert any("PDF rendering is unavailable: no Pango" in e.value for e in at.error)
+    assert not at.get("download_button")
+
+
+def test_no_pdf_button_without_a_measured_joint():
+    at = make_app(step=4)
+
+    assert not [b for b in at.button if b.key == "build_ficha"]
 
 
 def test_the_dictamen_has_no_preselected_value_and_cannot_be_confirmed_without_a_choice():

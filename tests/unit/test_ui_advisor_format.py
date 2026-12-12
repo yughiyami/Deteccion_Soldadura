@@ -14,6 +14,33 @@ def m(minimum=None, maximum=None, unit="A", typical=False, reason=None, confiden
             "reason": reason, "confidence": confidence, "source_ids": [], "note": None}
 
 
+WIDGETS = {
+    "adv_material": "astm_a36", "adv_load": "dinamica", "adv_thickness": 10, "adv_temp_unknown": True,
+    "adv_temp": 20.0, "adv_lowtemp": False, "adv_galvanized": False, "adv_contaminant": "NINGUNO",
+}
+
+
+def test_the_request_is_rebuilt_from_the_saved_widget_values():
+    assert f.request_from_widgets(WIDGETS) == {
+        "material": "astm_a36", "load": "dinamica", "thickness_mm": 10.0, "base_metal_temp_c": None,
+        "low_temperature_service": False, "contaminant": None, "galvanized": False,
+    }
+
+
+def test_a_known_temperature_and_contaminant_are_kept():
+    widgets = {**WIDGETS, "adv_temp_unknown": False, "adv_temp": 5.0, "adv_contaminant": "OXIDO"}
+
+    request = f.request_from_widgets(widgets)
+
+    assert request["base_metal_temp_c"] == 5.0
+    assert request["contaminant"] == "OXIDO"
+
+
+def test_incomplete_saved_widgets_give_no_request():
+    assert f.request_from_widgets({}) is None
+    assert f.request_from_widgets({"adv_material": "astm_a36"}) is None
+
+
 def test_a_range_shows_both_bounds_and_the_unit():
     assert f.format_measure(m(140, 200)) == "140 – 200 A"
     assert f.format_measure(m(23.2, 28.0, "V")) == "23.2 – 28 V"

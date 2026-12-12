@@ -27,6 +27,7 @@ EXPECTED_ROUTES = {
     ("POST", "/patterns"),
     ("GET", "/patterns"),
     ("GET", "/fichas/{joint_id}.pdf"),
+    ("POST", "/fichas/{joint_id}.pdf"),
     ("POST", "/recovery/{measurement_id}/attempt"),
     ("POST", "/recovery/{measurement_id}/manual"),
     ("GET", "/advisor/options"),

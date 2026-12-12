@@ -57,6 +57,26 @@ class Detection(BaseModel):
     color_analysis: Optional[ColorAnalysis] = None
 
 
+class InferenceProvenance(BaseModel):
+    """What produced a detection list; printed in the ficha PDF.
+
+    Every field except ``backend``, ``image_sha256`` and ``app_version`` may be
+    ``None`` when the running service cannot say (no weights file, no git).
+    """
+
+    model_name: Optional[str] = None
+    backend: str
+    model_sha256: Optional[str] = None
+    confidence_threshold: Optional[float] = None
+    iou_threshold: Optional[float] = None
+    #: SHA-256 of the exact bytes uploaded for this run.
+    image_sha256: str
+    app_version: str
+    git_commit: Optional[str] = None
+    #: Present on surface responses only: the colour filter is not calibrated.
+    colour_filter_status: Optional[str] = None
+
+
 class InferenceResponse(BaseModel):
     model: str
     #: Which engine produced the detections — the UI shows it, tests assert it.
@@ -64,6 +84,8 @@ class InferenceResponse(BaseModel):
     image_width: int
     image_height: int
     detections: List[Detection] = Field(default_factory=list)
+    #: Additive: model, thresholds and image hash of this run.
+    provenance: Optional[InferenceProvenance] = None
 
 
 __all__ = [
@@ -77,5 +99,6 @@ __all__ = [
     "ColorAnalysis",
     "ColorMetrics",
     "Detection",
+    "InferenceProvenance",
     "InferenceResponse",
 ]

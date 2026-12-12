@@ -133,3 +133,56 @@ def test_a_missing_export_is_a_503_and_not_a_silent_pt_fallback(
 
     assert response.status_code == 503
     assert "onnx" in response.json()["detail"].lower()
+
+
+# --- provenance ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("model,file_name", [("weld", "welding_model.onnx"), ("surface", "surface_model.onnx")])
+def test_the_response_carries_the_provenance_of_the_run(client, image, model, file_name) -> None:
+    import hashlib
+
+    from api.services import model_catalog, provenance
+
+    files = upload(image)
+    payload = files["file"][1]
+
+    body = client.post(f"/inference/{model}", files=files).json()
+
+    record = body["provenance"]
+    assert record["model_name"] == file_name
+    assert record["backend"] == "onnx"
+    assert record["model_sha256"] == hashlib.sha256(
+        model_catalog.onnx_path(model).read_bytes()
+    ).hexdigest()
+    assert record["confidence_threshold"] == model_catalog.DEFAULT_CONF_THRESHOLD
+    assert record["iou_threshold"] == model_catalog.DEFAULT_IOU_THRESHOLD
+    assert record["image_sha256"] == hashlib.sha256(payload).hexdigest()
+    assert record["app_version"] == provenance.APP_VERSION
+
+
+def test_only_the_surface_route_reports_the_colour_filter_status(client, image) -> None:
+    surface = client.post("/inference/surface", files=upload(image)).json()["provenance"]
+    weld = client.post("/inference/weld", files=upload(image)).json()["provenance"]
+
+    assert surface["colour_filter_status"] == "sin calibrar con fotos reales"
+    assert weld["colour_filter_status"] is None
+
+
+def test_provenance_survives_a_service_that_exposes_nothing_but_the_seam(
+    api_app, client, image
+) -> None:
+    class Bare:
+        backend = "placeholder"
+
+        def predict(self, model, image_bgr):
+            return []
+
+    api_app.dependency_overrides[get_inference_service] = Bare
+
+    record = client.post("/inference/weld", files=upload(image)).json()["provenance"]
+
+    assert record["backend"] == "placeholder"
+    assert record["model_sha256"] is None
+    assert record["confidence_threshold"] is None
+    assert len(record["image_sha256"]) == 64

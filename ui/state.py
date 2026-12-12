@@ -36,6 +36,7 @@ def new_ficha() -> Dict[str, Any]:
         "pattern_id": None,
         "advisor": {},  # inputs, result, inputs_used, suggested
         "dictamen": False,
+        "report": None,  # {"pdf", "context", "joint_id"} of the last generated PDF
         "step": 1,
     }
 

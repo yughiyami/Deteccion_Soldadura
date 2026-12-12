@@ -28,8 +28,7 @@ _KEYS = (
     "adv_material", "adv_load", "adv_thickness", "adv_temp_unknown", "adv_temp",
     "adv_lowtemp", "adv_galvanized", "adv_contaminant",
 )
-#: A real option value for "none": `None` would render Streamlit's English placeholder.
-NO_CONTAMINANT = "NINGUNO"
+NO_CONTAMINANT = fmt.NO_CONTAMINANT
 _CONTAMINANT_LABELS = {NO_CONTAMINANT: "Ninguno detectado", "OXIDO": "Óxido", "ACEITE": "Aceite"}
 DEFAULT_THICKNESS_MM = 10.0
 DEFAULT_TEMP_C = 20.0

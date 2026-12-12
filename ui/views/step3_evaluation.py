@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from ui import markup, precaution, state
-from ui.components import detections_panel, measurements
+from ui.components import detections_panel, iso_record, measurements
 
 _SECTIONS = (
     ("contaminant", "Módulo A — Contaminación superficial"),
@@ -29,6 +29,7 @@ def render() -> None:
     st.markdown("### Evaluación")
 
     _electrical_precautions()
+    iso_record.render_notices()
 
     has_results = bool(ficha["measurements"]) or bool(
         auto.get("surface_inference") or auto.get("weld_inference")

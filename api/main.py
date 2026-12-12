@@ -35,9 +35,11 @@ from api.routers import (
     recovery,
     vgroove,
 )
+from api.services.provenance import APP_VERSION
 
 TITLE = "Welding Inspection API"
-VERSION = "0.1.0"
+#: Defined next to the provenance record that prints it; re-exported here.
+VERSION = APP_VERSION
 
 DESCRIPTION = (
     "Pre-weld inspection platform: surface/weld YOLO inference, contaminant "

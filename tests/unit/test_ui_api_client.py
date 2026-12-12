@@ -249,6 +249,32 @@ def test_manual_entry_while_still_locked_surfaces_the_409_verbatim():
 # --- fichas ---------------------------------------------------------------
 
 
+def test_build_ficha_posts_the_context_as_json_and_returns_the_pdf_bytes():
+    seen: list = []
+    api = client_recording(
+        seen, httpx.Response(200, content=b"%PDF-1.7 fake", headers={"content-type": "application/pdf"})
+    )
+
+    pdf = api.build_ficha("j1", {"inspection": {"testing_body": "Lab"}, "inferences": []})
+
+    request = seen[0]
+    assert request.method == "POST"
+    assert request.url.path == "/fichas/j1.pdf"
+    assert json.loads(request.content) == {"inspection": {"testing_body": "Lab"}, "inferences": []}
+    assert pdf == b"%PDF-1.7 fake"
+
+
+def test_build_ficha_raises_apierror_with_the_verbatim_detail():
+    seen: list = []
+    api = client_recording(seen, json_response({"detail": "no inspection data for this joint"}, 404))
+
+    with pytest.raises(ApiError) as excinfo:
+        api.build_ficha("j1", {})
+
+    assert excinfo.value.status_code == 404
+    assert excinfo.value.detail == "no inspection data for this joint"
+
+
 def test_ficha_url_is_built_from_the_base_url():
     api = ApiClient("http://api:8000")
 

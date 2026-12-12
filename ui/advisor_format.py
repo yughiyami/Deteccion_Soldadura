@@ -37,6 +37,32 @@ INPUT_FIELDS = (
 )
 
 
+#: A real option value for "no contaminant": `None` would render Streamlit's English placeholder.
+NO_CONTAMINANT = "NINGUNO"
+
+_WIDGET_KEYS = (
+    "adv_material", "adv_load", "adv_thickness", "adv_temp_unknown", "adv_temp",
+    "adv_lowtemp", "adv_galvanized", "adv_contaminant",
+)
+
+
+def request_from_widgets(widgets: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The advisor request that the saved widget values describe, or ``None``
+    when they are incomplete (the panel was never rendered)."""
+    if any(key not in widgets for key in _WIDGET_KEYS):
+        return None
+    contaminant = widgets["adv_contaminant"]
+    return {
+        "material": widgets["adv_material"],
+        "load": widgets["adv_load"],
+        "thickness_mm": float(widgets["adv_thickness"]),
+        "base_metal_temp_c": None if widgets["adv_temp_unknown"] else float(widgets["adv_temp"]),
+        "low_temperature_service": bool(widgets["adv_lowtemp"]),
+        "contaminant": None if contaminant == NO_CONTAMINANT else contaminant,
+        "galvanized": bool(widgets["adv_galvanized"]),
+    }
+
+
 def _bound(value: Any) -> Optional[float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -128,6 +154,7 @@ def safe_url(url: Optional[str]) -> Optional[str]:
 
 __all__ = [
     "INPUT_FIELDS",
+    "NO_CONTAMINANT",
     "NO_DATA",
     "PREHEAT_LABELS",
     "PROCESS_LABELS",
@@ -139,6 +166,7 @@ __all__ = [
     "format_measure",
     "is_missing",
     "is_stale",
+    "request_from_widgets",
     "safe_url",
     "severity_label",
     "sort_by_severity",

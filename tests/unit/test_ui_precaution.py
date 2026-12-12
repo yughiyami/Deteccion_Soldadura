@@ -93,3 +93,28 @@ def test_a_notice_is_a_precaution_not_a_rejection():
 
     assert "precaución" in notices[0].text.lower()
     assert "rechaz" not in notices[0].text.lower()
+
+
+# --- ISO 17637 viewing conditions (clause 4) ------------------------------------------
+
+
+def test_no_capture_notice_when_nothing_was_entered_or_all_is_compliant():
+    assert precaution.capture_notices({}) == []
+    assert precaution.capture_notices(
+        {"iluminancia_lx": 500.0, "distancia_observacion_mm": 400.0, "angulo_observacion_deg": 45.0}
+    ) == []
+
+
+def test_each_out_of_standard_quantity_raises_one_notice_that_never_blocks():
+    notices = precaution.capture_notices(
+        {"iluminancia_lx": 120.0, "distancia_observacion_mm": 900.0, "angulo_observacion_deg": 10.0}
+    )
+
+    assert len(notices) == 3
+    text = " ".join(notices)
+    assert "120" in text and "900" in text and "10" in text
+    assert all("ISO 17637" not in n or "precaución" in n.lower() for n in notices)
+
+
+def test_unset_quantities_are_not_judged():
+    assert precaution.capture_notices({"iluminancia_lx": None, "distancia_observacion_mm": None}) == []

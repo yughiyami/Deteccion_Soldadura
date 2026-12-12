@@ -111,6 +111,8 @@ Este modelo analiza el cordón de soldadura final para identificar fallos críti
 *   `api/`: API FastAPI (Módulos A y B, inferencia, asistente pre-soldeo, `GET /acceptance-criteria`).
 *   `modules/`: Lógica de dominio: `contaminant`, `vgroove`, `preweld_advisor` y `stain_color`.
 *   `docs/investigacion_fase2.md`: Investigación y fuentes de la Fase 2.
+*   `docs/investigacion_proyectos_similares.md`: Investigación de sistemas similares, normas y brechas.
+*   `docs/model_card.md`: Ficha de los modelos YOLO (métricas medidas, uso previsto, límites). `scripts/evaluate_models.py` las reproduce.
 *   `fichas_config.py`: Configuración de campos para los reportes.
 *   `train_surface_model.py`: Script para entrenar el modelo de superficie.
 *   `train_model.py`: Script para entrenar el modelo de soldadura.

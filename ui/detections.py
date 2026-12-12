@@ -32,6 +32,8 @@ class Summary:
     detections: int
     max_confidence: Optional[float]
     engine: str
+    #: The model located the weld bead. Localisation only, never an acceptance.
+    weld_located: bool = False
 
 
 def _detections(payload: Optional[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
@@ -47,6 +49,7 @@ def summarize(payload: Mapping[str, Any]) -> Summary:
         detections=len(items),
         max_confidence=max(confidences) if confidences else None,
         engine=terms.engine_label(str(payload.get("backend", ""))),
+        weld_located=any(terms.is_weld_location(d["class_name"]) for d in items),
     )
 
 
@@ -176,11 +179,17 @@ def suggest_contaminant(payload: Optional[Mapping[str, Any]]) -> Optional[str]:
 
 # -- drawn boxes ---------------------------------------------------------------------
 
+#: The weld localisation is drawn in the neutral band colour, never in the OK
+#: green: it says where the bead is, not that the bead is acceptable.
 _BOX_COLORS = {
-    terms.KIND_NO_INDICATION: theme.OK,
+    terms.KIND_WELD_LOCATION: theme.BAND,
     terms.KIND_SURFACE: theme.ACCENT,
 }
 _DEFAULT_BOX = theme.WARN
+
+
+def box_colour(class_name: str) -> str:
+    return _BOX_COLORS.get(terms.describe(class_name).kind, _DEFAULT_BOX)
 
 
 def _font(size: int) -> ImageFont.ImageFont:
@@ -211,7 +220,7 @@ def annotate_image(image_bytes: bytes, detections: Sequence[Mapping[str, Any]]) 
 
     for number, detection in enumerate(detections, start=1):
         entry = terms.describe(detection["class_name"])
-        colour = _rgb(_BOX_COLORS.get(entry.kind, _DEFAULT_BOX))
+        colour = _rgb(box_colour(detection["class_name"]))
         x1, y1, x2, y2 = (float(v) for v in detection["bbox"])
         x1, x2 = sorted((min(max(x1, 0), width - 1), min(max(x2, 0), width - 1)))
         y1, y2 = sorted((min(max(y1, 0), height - 1), min(max(y2, 0), height - 1)))
@@ -235,6 +244,7 @@ __all__ = [
     "ColorCard",
     "Summary",
     "annotate_image",
+    "box_colour",
     "build_rows",
     "color_cards",
     "location_label",

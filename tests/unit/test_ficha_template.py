@@ -289,3 +289,179 @@ def test_the_overall_verdict_is_the_worst_of_the_measurements():
 
     assert approved_only.overall_verdict == "APROBADO"
     assert unmeasurable.overall_verdict == "NO MEDIBLE"
+
+
+# --- report context: ISO 17637, conditions, provenance, advisor ---------------------
+
+
+def _context(**overrides):
+    from api.schemas.ficha import FichaContext
+
+    return FichaContext.model_validate(overrides)
+
+
+def _render(context=None, measurements=ALL_MEASUREMENTS):
+    built = ficha_service.build_ficha(measurements, joint_id=JOINT_ID, context=context)
+    return ficha_service.render_html(built)
+
+
+def _inference(model="weld", detections=(), provenance=None):
+    payload = {
+        "model": model, "backend": "onnx", "image_width": 200, "image_height": 100,
+        "detections": list(detections),
+    }
+    if provenance:
+        payload["provenance"] = provenance
+    return payload
+
+
+def _detection(name, confidence=0.9, analysis=None):
+    item = {"class_id": 1, "class_name": name, "confidence": confidence, "bbox": [10, 10, 60, 40]}
+    if analysis:
+        item["color_analysis"] = analysis
+    return item
+
+
+def test_the_iso_17637_block_is_always_rendered_even_without_a_context():
+    html = _render(measurements=[])
+
+    assert "ISO 17637, apartado 7" in html
+    assert html.count("No registrado") >= 10  # twelve of the thirteen fields are empty
+    assert "Campos registrados: 1 de 13" in html
+
+
+def test_a_filled_context_renders_the_values_it_was_given():
+    html = _render(_context(inspection={
+        "component_manufacturer": "Talleres Norte S.A.",
+        "inspector_name": "A. Rojas",
+        "inspection_date": "2026-12-11",
+    }))
+
+    assert "Talleres Norte S.A." in html
+    assert "A. Rojas" in html and "2026-12-11" in html
+
+
+def test_out_of_standard_viewing_conditions_are_recorded_in_the_pdf():
+    html = _render(_context(capture_conditions={"illuminance_lx": 120}))
+
+    assert "Condiciones de observación fuera de ISO 17637" in html
+    assert "120" in html
+
+
+def test_compliant_or_absent_viewing_conditions_print_no_notice():
+    assert "fuera de ISO 17637" not in _render()
+    assert "fuera de ISO 17637" not in _render(_context(capture_conditions={"illuminance_lx": 500}))
+
+
+def test_a_weld_localisation_is_never_rendered_as_an_approval():
+    html = _render(
+        _context(inferences=[_inference(detections=[_detection("Good Welding", 0.99)])]),
+        measurements=[REJECTED_CONTAMINANT],
+    )
+
+    assert "Cordón localizado" in html
+    assert "no es evidencia de aceptación" in html
+    # The only verdicts in the document are the ones of the measurements (the CSS
+    # class names mention APROBADO, so look at the rendered elements).
+    assert ">APROBADO<" not in html
+    assert "Cordón sin indicaciones" not in html
+
+
+def test_stain_colour_verdicts_and_the_uncalibrated_label_reach_the_pdf():
+    analysis = {"verdict": "OXIDO", "agreement": "RECLASIFICADO", "cause": None,
+                "caveat": "Evidencia de color únicamente.", "pattern": None,
+                "metrics": {"rust_fraction": 0.31, "valid_pixels": 900, "reference_available": True}}
+    html = _render(_context(inferences=[_inference("surface", [_detection("Water_spot", 0.5, analysis)])]))
+
+    assert "Veredictos del filtro de color" in html
+    assert "Óxido" in html and "RECLASIFICADO" in html
+    assert "sin calibrar con fotos reales" in html
+
+
+def test_the_advisor_result_reaches_the_pdf_with_its_disclaimer():
+    from tests.unit.test_ficha_context import RECOMMENDATION
+
+    html = _render(_context(advisor=RECOMMENDATION))
+
+    assert "Asistente pre-soldeo" in html
+    assert "E7018 (SMAW)" in html
+    assert "140 – 200 A" in html
+    assert "no sustituye un WPS calificado" in html
+    assert "Requiere WPS calificado" in html
+
+
+def test_provenance_prints_the_hashes_and_thresholds():
+    from tests.unit.test_ficha_context import provenance
+
+    html = _render(_context(inferences=[_inference(provenance=provenance())]))
+
+    assert "Procedencia de la inferencia" in html
+    assert "a" * 64 in html and "b" * 64 in html
+    assert "welding_model.onnx" in html
+    assert "0.25" in html
+
+
+def test_sections_for_absent_data_are_omitted_instead_of_printed_empty():
+    html = _render()
+
+    assert "Veredictos del filtro de color" not in html
+    assert "Procedencia de la inferencia" not in html
+    assert "Asistente pre-soldeo" not in html
+
+
+def test_free_text_of_the_context_is_escaped_not_interpolated():
+    html = _render(_context(
+        inspection={"inspector_observations": '<script>alert("x")</script>', "test_devices": '<img src=x onerror="alert(1)">'},
+        advisor=None,
+    ))
+
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+    assert 'onerror="alert(1)"' not in html
+
+
+def test_the_limitations_note_is_in_every_ficha():
+    assert "no sustituye la inspección visual directa" in _render()
+
+
+def test_the_payload_keeps_the_iso_record_and_provenance_as_json():
+    import json
+
+    built = ficha_service.build_ficha(
+        ALL_MEASUREMENTS, joint_id=JOINT_ID,
+        context=_context(capture_conditions={"illuminance_lx": 100}),
+    )
+
+    payload = json.loads(json.dumps(built.to_payload()))
+
+    assert len(payload["context"]["iso17637"]) == 13
+    assert payload["context"]["capture_notice"].startswith("Condiciones de observación fuera de ISO 17637")
+
+
+def _subtitle(html: str) -> str:
+    return html.split("</p>")[0]
+
+
+def test_the_header_labels_the_module_verdict_and_shows_the_inspectors_dictamen_apart():
+    html = _render(
+        _context(inspection={"inspector_verdict": "RECHAZADO"}), measurements=[MANUAL_VGROOVE]
+    )
+
+    header = _subtitle(html)
+    assert "Veredicto de los módulos" in header
+    assert 'verdict-APROBADO">APROBADO<' in header
+    assert "Dictamen del inspector" in header
+    assert 'verdict-RECHAZADO">RECHAZADO<' in header
+
+
+def test_the_header_has_no_dictamen_until_the_inspector_confirms_one():
+    header = _subtitle(_render(measurements=[MANUAL_VGROOVE]))
+
+    assert "Veredicto de los módulos" in header
+    assert "Dictamen del inspector" not in header
+
+
+def test_headings_never_sit_alone_at_the_foot_of_a_page():
+    html = _render()
+
+    assert "break-after: avoid" in html

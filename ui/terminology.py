@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 
 KIND_INDICATION = "indication"  # weld discontinuity with (or without) an ISO code
-KIND_NO_INDICATION = "no_indication"  # the model says the bead is clean
+#: The model located the weld bead. Localisation only: it is NOT evidence that
+#: the bead is acceptable ("no defect" comes from the absence of indications).
+KIND_WELD_LOCATION = "weld_location"
 KIND_SURFACE = "surface"  # rolled-sheet surface class (GC10-DET)
 KIND_UNKNOWN = "unknown"  # a class this table does not know: shown verbatim
 
@@ -22,6 +24,12 @@ KIND_UNKNOWN = "unknown"  # a class this table does not know: shown verbatim
 INDICATION_NOTE = (
     "Salida directa del modelo: indicaciones o discontinuidades. "
     "No se evaluó ningún criterio de aceptación."
+)
+
+#: Shown when the model only located the bead and returned no indication.
+LOCALISATION_NOTE = (
+    "El modelo localizó el cordón y no devolvió indicaciones por encima del umbral de confianza. "
+    "La localización no es evidencia de aceptación: verifique el cordón visualmente."
 )
 
 
@@ -33,7 +41,7 @@ class Term:
 
     @property
     def iso_display(self) -> str:
-        if self.kind == KIND_NO_INDICATION:
+        if self.kind == KIND_WELD_LOCATION:
             return "No aplica"
         return self.iso or "Sin código"
 
@@ -46,7 +54,7 @@ def _surface(term: str) -> Term:
     return Term(term, None, KIND_SURFACE)
 
 
-_CLEAN_BEAD = Term("Cordón sin indicaciones", None, KIND_NO_INDICATION)
+_LOCATED_BEAD = Term("Cordón localizado", None, KIND_WELD_LOCATION)
 _BAD_WELDING = _weld("Discontinuidad morfológica")
 
 #: ISO 6520-1 numbers as read in ISO 5817:2023 (research doc, section 3).
@@ -54,7 +62,7 @@ _TABLE: Dict[str, Term] = {
     "Bad Welding": _BAD_WELDING,
     "Crack": _weld("Fisura", "100"),
     "Excess Reinforcement": _weld("Exceso de metal de soldadura", "502"),
-    "Good Welding": _CLEAN_BEAD,
+    "Good Welding": _LOCATED_BEAD,
     "Porosity": _weld("Porosidad", "2011 / 2012"),
     "Spatters": _weld("Salpicaduras", "602"),
     "Undercut": _weld("Mordedura", "5011 / 5012"),
@@ -71,7 +79,7 @@ _TABLE: Dict[str, Term] = {
     "Waist_folding": _surface("Pliegue de cintura"),
     # Names of the retrained weld corpus (training/configs/weld.yaml).
     "Bad Weld": _BAD_WELDING,
-    "Good Weld": _CLEAN_BEAD,
+    "Good Weld": _LOCATED_BEAD,
 }
 
 _LOOKUP = {name.casefold(): term for name, term in _TABLE.items()}
@@ -86,8 +94,12 @@ def describe(class_name: str) -> Term:
 
 
 def is_indication(class_name: str) -> bool:
-    """False only for the clean-bead class; unknown classes are never dropped."""
-    return describe(class_name).kind != KIND_NO_INDICATION
+    """False only for the weld-localisation class; unknown classes are never dropped."""
+    return describe(class_name).kind != KIND_WELD_LOCATION
+
+
+def is_weld_location(class_name: str) -> bool:
+    return describe(class_name).kind == KIND_WELD_LOCATION
 
 
 _COLOR_VERDICTS = {
@@ -115,12 +127,14 @@ def engine_label(backend: str) -> str:
 __all__ = [
     "INDICATION_NOTE",
     "KIND_INDICATION",
-    "KIND_NO_INDICATION",
     "KIND_SURFACE",
     "KIND_UNKNOWN",
+    "KIND_WELD_LOCATION",
+    "LOCALISATION_NOTE",
     "Term",
     "color_verdict_label",
     "describe",
     "engine_label",
     "is_indication",
+    "is_weld_location",
 ]

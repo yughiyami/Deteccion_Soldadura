@@ -149,10 +149,12 @@ Referencias numéricas leídas en ISO 5817:2023, que usa la numeración de ISO 6
 | Bad Welding | Discontinuidad morfológica | sin código |
 | Crack | Fisura | 100 |
 | Excess Reinforcement | Exceso de metal de soldadura | 502 |
-| Good Welding | Cordón sin indicaciones | no aplica |
+| Good Welding | Cordón localizado | no aplica |
 | Porosity | Porosidad | 2011 / 2012 |
 | Spatters | Salpicaduras | 602 |
 | Undercut | Mordedura | 5011 / 5012 |
+
+`Good Welding` solo localiza el cordón: no es evidencia de aceptación y no alimenta ningún veredicto ni resumen. La ausencia de defectos se deduce de la ausencia de detecciones de defecto, y la decisión final es del inspector.
 
 Las clases de GC10-DET son defectos de chapa laminada y no tienen código ISO 6520-1.
 

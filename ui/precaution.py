@@ -12,6 +12,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, List, Mapping, Optional
 
+import capture_conditions
 from ui.gauges import fmt_limit
 
 _QUANTITIES = (
@@ -99,4 +100,24 @@ def electrical_notices(
     return notices
 
 
-__all__ = ["Notice", "electrical_notices"]
+CAPTURE_NOTICE_TITLE = "Condiciones de observación fuera de ISO 17637"
+
+
+def capture_notices(data: Mapping[str, Any]) -> List[str]:
+    """Precautions for viewing conditions outside ISO 17637 clause 4.
+
+    Never a gate: the inspection continues and the PDF records the deviation.
+    A quantity the operator left empty is not judged.
+    """
+    deviations = capture_conditions.evaluate(
+        data.get("iluminancia_lx"),
+        data.get("distancia_observacion_mm"),
+        data.get("angulo_observacion_deg"),
+    )
+    return [
+        f"Precaución: {deviation.message}. Se registrará en la ficha; valore el resultado con esta limitación."
+        for deviation in deviations
+    ]
+
+
+__all__ = ["CAPTURE_NOTICE_TITLE", "Notice", "capture_notices", "electrical_notices"]

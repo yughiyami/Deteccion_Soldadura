@@ -102,6 +102,13 @@ class RoutingInferenceService:
     def backend_for(self, model: str) -> str:
         return self._backends[require_model(model)]
 
+    def conf_threshold_for(self, model: str) -> Optional[float]:
+        """The confidence threshold the engine serving ``model`` really uses."""
+        return getattr(self._service(self.backend_for(model)), "conf_threshold", None)
+
+    def iou_threshold_for(self, model: str) -> Optional[float]:
+        return getattr(self._service(self.backend_for(model)), "iou_threshold", None)
+
     def _service(self, backend: str) -> InferenceService:
         service = self._services.get(backend)
         if service is None:

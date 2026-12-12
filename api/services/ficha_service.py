@@ -46,6 +46,9 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from jinja2 import Environment, FileSystemLoader
 
+import capture_conditions
+from api.schemas.ficha import FichaContext
+from api.services import ficha_context
 from api.settings import Settings
 from api.storage import Database
 from api.storage import fichas as fichas_store
@@ -130,6 +133,13 @@ REFERENCE_MEASUREMENT = (
 )
 REFERENCE_RECORD = "AWS D1.1 — Inspección: registro de la inspección"
 
+#: The viewing-condition limits as printed in the ficha (single source: the module).
+CAPTURE_LIMITS_TEXT = (
+    f"ISO 17637, apartado 4: iluminancia ≥ {capture_conditions.ILLUMINANCE_MIN_LX:g} lx "
+    f"(se recomiendan {capture_conditions.ILLUMINANCE_RECOMMENDED_LX:g} lx), distancia "
+    f"≤ {capture_conditions.DISTANCE_MAX_MM:g} mm y ángulo ≥ {capture_conditions.ANGLE_MIN_DEG:g}°"
+)
+
 CLAUSE_NUMBERING_NOTE = (
     "Las referencias citan la norma y el área de requisito aplicable. Los "
     "números de cláusula dependen de la edición de AWS D1.1 vigente en el "
@@ -201,9 +211,11 @@ class Ficha:
     sections: List[FichaSection]
     images: List[FichaImage] = field(default_factory=list)
     measurement_count: int = 0
+    #: ISO 17637 record, viewing conditions, model output, advisor, provenance.
+    context: Optional[ficha_context.FichaContextView] = None
 
     def to_payload(self) -> Dict[str, Any]:
-        return {
+        payload = {
             "joint_id": self.joint_id,
             "generated_at": self.generated_at,
             "overall_verdict": self.overall_verdict,
@@ -211,6 +223,9 @@ class Ficha:
             "sections": [section.to_payload() for section in self.sections],
             "images": [image.filename for image in self.images],
         }
+        if self.context is not None:
+            payload["context"] = self.context.to_payload()
+        return payload
 
 
 # --- formatting helpers ---------------------------------------------------
@@ -496,12 +511,17 @@ def build_ficha(
     joint_id: str,
     images: Iterable[Any] = (),
     generated_at: Optional[str] = None,
+    context: Optional[FichaContext] = None,
 ) -> Ficha:
     """Fold a joint's measurement history into the four ficha sections.
 
     Every section is always present, even when the joint has no measurement of
     that kind: an inspector reading "Dimensionalidad: sin datos" learns that the
     V-groove was never measured, whereas a missing section reads as an oversight.
+
+    ``context`` is what the client adds (ISO 17637 inputs, viewing conditions,
+    advisor, model output). Without it the report still prints the thirteen
+    ISO 17637 fields, each as "No registrado".
     """
     rows: Dict[str, List[FichaRow]] = {title: [] for title in SECTION_ORDER}
 
@@ -520,15 +540,22 @@ def build_ficha(
             rows[SECTION_GEOMETRIA].extend(geometry)
             rows[SECTION_DIMENSIONALIDAD].extend(dimensional)
 
+    overall = overall_verdict(measurements)
     return Ficha(
         joint_id=joint_id,
         generated_at=generated_at or _utc_now(),
-        overall_verdict=overall_verdict(measurements),
+        overall_verdict=overall,
         sections=[
             FichaSection(title=title, rows=rows[title]) for title in SECTION_ORDER
         ],
         images=normalize_images(images),
         measurement_count=len(measurements),
+        context=ficha_context.build_context_view(
+            context or FichaContext(),
+            joint_id=joint_id,
+            measurements=measurements,
+            overall_verdict=overall,
+        ),
     )
 
 
@@ -560,6 +587,7 @@ def render_html(ficha: Ficha) -> str:
         ficha=ficha,
         clause_note=CLAUSE_NUMBERING_NOTE,
         not_applicable=NOT_APPLICABLE,
+        capture_limits=CAPTURE_LIMITS_TEXT,
     )
 
 
@@ -606,7 +634,10 @@ class GeneratedFicha:
 
 
 def generate_ficha(
-    database: Database, settings: Settings, joint_id: str
+    database: Database,
+    settings: Settings,
+    joint_id: str,
+    context: Optional[FichaContext] = None,
 ) -> GeneratedFicha:
     """Render, write and persist the joint's ficha.
 
@@ -619,7 +650,7 @@ def generate_ficha(
 
     measurements = measurements_store.list_measurements(database, joint_id)
     images = collect_images(settings, joint_id)
-    ficha = build_ficha(measurements, joint_id=joint_id, images=images)
+    ficha = build_ficha(measurements, joint_id=joint_id, images=images, context=context)
 
     directory = Path(settings.artifacts_dir) / joint_id
     directory.mkdir(parents=True, exist_ok=True)

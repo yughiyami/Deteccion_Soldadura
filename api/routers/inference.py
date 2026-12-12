@@ -20,8 +20,8 @@ from fastapi import APIRouter, Depends, File, UploadFile
 
 from api.dependencies import get_inference_service
 from api.schemas.inference import InferenceResponse
-from api.services import stain_service
-from api.services.images import decode_upload
+from api.services import provenance, stain_service
+from api.services.images import decode_bytes, read_upload
 from api.services.inference_service import (
     MODELS,
     SURFACE,
@@ -36,17 +36,22 @@ router = APIRouter(prefix="/inference", tags=["inference"])
 def _run(model: str, file: UploadFile, service: InferenceService) -> InferenceResponse:
     if model not in MODELS:  # defensive: the paths below are already literal
         raise UnknownModelError(model)
-    image = decode_upload(file)
+    payload = read_upload(file)
+    image = decode_bytes(payload)
     height, width = image.shape[:2]
     detections = service.predict(model, image)
     if model == SURFACE:  # colour annotates stain-like classes; weld is untouched
         detections = stain_service.annotate(image, detections)
+    backend = resolve_backend(service, model)
     return InferenceResponse(
         model=model,
-        backend=resolve_backend(service, model),
+        backend=backend,
         image_width=width,
         image_height=height,
         detections=detections,
+        provenance=provenance.build(
+            service, model, backend, payload, colour_filter=model == SURFACE
+        ),
     )
 
 

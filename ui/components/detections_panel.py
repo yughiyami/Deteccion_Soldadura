@@ -103,8 +103,13 @@ def render(
     if not detections:
         st.markdown(markup.banner("info", "Sin indicaciones", empty_note or "El modelo no devolvió detecciones."), unsafe_allow_html=True)
         return
-    if summary.indications == 0:
-        st.markdown(markup.banner("ok", "Cordón sin indicaciones"), unsafe_allow_html=True)
+    if summary.indications == 0 and summary.weld_located:
+        # Localisation only. The tone is "info", never "ok": a located bead is not an
+        # accepted bead, and "no defect" is never inferred from the Good Welding class.
+        st.markdown(
+            markup.banner("info", "Cordón localizado", terms.LOCALISATION_NOTE),
+            unsafe_allow_html=True,
+        )
     _table(det.build_rows(payload))
     for card in det.color_cards(payload):
         st.markdown(color_card_html(card), unsafe_allow_html=True)
