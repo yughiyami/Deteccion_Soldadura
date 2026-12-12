@@ -9,6 +9,9 @@ One line inside `_run` did change: the reported backend now goes through
 `resolve_backend`, because `INFERENCE_BACKEND_SURFACE=pt` may put the two models
 on different engines and the envelope must name the one that actually ran.
 Services with only the Slice 3a flat `backend` attribute are unaffected.
+
+Phase 2: surface detections of stain-like classes are annotated with a colour
+verdict (`api.services.stain_service`); the weld route is unchanged.
 """
 
 from __future__ import annotations
@@ -17,9 +20,11 @@ from fastapi import APIRouter, Depends, File, UploadFile
 
 from api.dependencies import get_inference_service
 from api.schemas.inference import InferenceResponse
+from api.services import stain_service
 from api.services.images import decode_upload
 from api.services.inference_service import (
     MODELS,
+    SURFACE,
     InferenceService,
     UnknownModelError,
     resolve_backend,
@@ -33,12 +38,15 @@ def _run(model: str, file: UploadFile, service: InferenceService) -> InferenceRe
         raise UnknownModelError(model)
     image = decode_upload(file)
     height, width = image.shape[:2]
+    detections = service.predict(model, image)
+    if model == SURFACE:  # colour annotates stain-like classes; weld is untouched
+        detections = stain_service.annotate(image, detections)
     return InferenceResponse(
         model=model,
         backend=resolve_backend(service, model),
         image_width=width,
         image_height=height,
-        detections=service.predict(model, image),
+        detections=detections,
     )
 
 
