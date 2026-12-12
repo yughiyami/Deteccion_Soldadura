@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import io
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
 
+import streamlit as st
+from PIL import Image
+from streamlit.testing.v1 import AppTest
+
+from ui import state as ui_state
+
+#: Absolute: how AppTest resolves a relative script depends on the Streamlit version.
+APP_PATH = str(Path(__file__).resolve().parents[2] / "app.py")
 from ui.api_client import ApiError
 
 
@@ -108,8 +119,16 @@ def color_analysis(verdict="OXIDO", agreement="CONTRADICHO", cause=None,
                                          "reference_available": True}}
 
 
+CONTAMINANT_OK = {"joint_id": "J-1", "measurement_id": "C-1", "verdict": "APROBADO", "cause": None,
+                  "fired_rules": [], "global_area_pct": 0.1, "critical_area_pct": 0.0}
+
+
 class FakeApi:
-    """Records calls; `down=True` makes every call fail like an unreachable host."""
+    """Records calls; `down=True` makes every call fail like an unreachable host.
+
+    `fail_with` maps a method name to the exception it raises; the measurement
+    and inference results are plain attributes a test can replace between runs.
+    """
 
     base_url = "http://fake-api:8000"
 
@@ -124,6 +143,11 @@ class FakeApi:
         self.down, self.criteria, self.advisor_error = down, criteria, advisor_error
         self.ficha_error = ficha_error
         self.calls: List[tuple] = []
+        self.fail_with: Dict[str, Exception] = {}
+        self.patterns: List[Dict[str, Any]] = []
+        self.vgroove = dict(VGROOVE_OK)
+        self.contaminant = dict(CONTAMINANT_OK)
+        self.inference = inference(detection("Crack"), model="weld")
 
     def _guard(self, name: str, *args: Any) -> None:
         self.calls.append((name, *args))
@@ -155,7 +179,32 @@ class FakeApi:
 
     def list_patterns(self, material=None, lote=None):
         self._guard("list_patterns")
-        return []
+        self._maybe_fail("list_patterns")
+        return self.patterns
+
+    def _maybe_fail(self, name: str) -> None:
+        if name in self.fail_with:
+            raise self.fail_with[name]
+
+    def inspect_vgroove(self, **kwargs):
+        self._guard("inspect_vgroove", kwargs)
+        self._maybe_fail("inspect_vgroove")
+        return dict(self.vgroove)
+
+    def inspect_contaminant(self, **kwargs):
+        self._guard("inspect_contaminant", kwargs)
+        self._maybe_fail("inspect_contaminant")
+        return dict(self.contaminant)
+
+    def infer(self, model, **kwargs):
+        self._guard("infer", model, kwargs)
+        self._maybe_fail("infer")
+        return self.inference
+
+    def create_pattern(self, **kwargs):
+        self._guard("create_pattern", kwargs)
+        self._maybe_fail("create_pattern")
+        return {"id": "P-NEW", "material": kwargs["material"], "lote": kwargs["lote"]}
 
     def build_ficha(self, joint_id: str, context: Dict[str, Any]) -> bytes:
         self._guard("build_ficha", joint_id, context)
@@ -165,3 +214,79 @@ class FakeApi:
 
     def ficha_url(self, joint_id: str) -> str:
         return f"http://localhost:8000/fichas/{joint_id}.pdf"
+
+
+# --- file uploads: AppTest cannot drive `st.file_uploader` ----------------------------
+
+
+def png_bytes(color="red", size=(200, 100)) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", size, color).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+class UploadedFake(io.BytesIO):
+    """The slice of `UploadedFile` the UI touches: bytes plus a name."""
+
+    def __init__(self, data: bytes, name: str) -> None:
+        super().__init__(data)
+        self.name = name
+
+
+@contextmanager
+def fake_uploader() -> Iterator[None]:
+    """Serve uploaded bytes from every `st.file_uploader`.
+
+    ``st.session_state["_browser_files"]`` maps an EXACT widget key to bytes, like a
+    browser that keeps a file for a widget id. ``["_uploads"]`` maps the unversioned
+    name (`weld_uploader` for `weld_uploader_2`), so most tests need not know the
+    reset counter that versions the keys.
+    """
+    from unittest import mock
+
+    def uploader(label, type=None, key=None, **kwargs):
+        data = st.session_state.get("_browser_files", {}).get(key)
+        if data is None and key and key.rsplit("_", 1)[-1].isdigit():
+            data = st.session_state.get("_uploads", {}).get(key.rsplit("_", 1)[0])
+        if data is None:
+            data = st.session_state.get("_uploads", {}).get(key)
+        return None if data is None else UploadedFake(data, f"{key}.png")
+
+    with mock.patch.object(st, "file_uploader", uploader):
+        yield
+
+
+_UPLOAD_SCRIPT = """
+import runpy
+from tests.unit import ui_fakes as fk
+
+with fk.fake_uploader():
+    runpy.run_path(fk.APP_PATH, run_name="__main__")
+"""
+
+
+def upload_app(api=None, *, step: int = 1, **ficha_fields) -> AppTest:
+    """An AppTest of `app.py` whose uploaders serve `at.session_state["_uploads"]`.
+
+    Not yet run: set uploads first, then ``.run()``.
+    """
+    at = AppTest.from_string(_UPLOAD_SCRIPT, default_timeout=30)
+    ficha = ui_state.new_ficha()
+    ficha["step"] = step
+    ficha.update(ficha_fields)
+    at.session_state["ficha"] = ficha
+    at.session_state["api_client"] = api or FakeApi()
+    at.session_state["_uploads"] = {}
+    return at
+
+
+def click(at: AppTest, key: str) -> AppTest:
+    [button for button in at.button if button.key == key][0].click()
+    return at.run()
+
+
+def visible_text(at: AppTest) -> str:
+    parts = [e.value for e in at.markdown] + [e.value for e in at.caption]
+    for group in (at.info, at.warning, at.error, at.success):
+        parts += [e.value for e in group]
+    return "\n".join(parts)

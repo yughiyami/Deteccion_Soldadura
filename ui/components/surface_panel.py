@@ -5,8 +5,8 @@ from __future__ import annotations
 import streamlit as st
 
 from ui import state
-from ui.api_client import ApiError
-from ui.components import detections_panel, measurements
+from ui.api_client import ApiError, describe
+from ui.components import detections_panel, image_guard, measurements
 
 
 def render() -> None:
@@ -16,14 +16,11 @@ def render() -> None:
         surf_file = st.file_uploader(
             "Imagen de la superficie del material base",
             type=["jpg", "jpeg", "png"],
-            key="surf_uploader",
+            key=state.widget_key("surf_uploader"),
         )
-        if surf_file is not None:
-            payload = state.upload_bytes(surf_file)
-            if auto.get("surface_image") not in (None, payload):
-                # A different photo: the stored detections describe the previous one.
-                auto.pop("surface_inference", None)
-                auto.pop("surface_image", None)
+        payload = state.upload_bytes(surf_file) if surf_file is not None else None
+        if payload is not None and image_guard.load_or_report(payload) is not None:
+            state.adopt_photo("surface", payload)
             if not auto.get("surface_inference"):
                 left, _ = st.columns([3, 2])
                 left.image(payload, caption="Superficie del material base", width="stretch")
@@ -40,14 +37,14 @@ def render() -> None:
                             joint_id=ficha["joint_id"],
                         )
                     except ApiError as exc:
-                        st.error(f"Error {exc.status_code}: {exc.detail}")
+                        st.error(describe(exc))
                     else:
                         state.store_measurement("contaminant", response)
             if cols[1].button("Detectar indicaciones de superficie (YOLO)", key="btn_surface"):
                 try:
                     result = api.infer("surface", image_bytes=payload, filename=surf_file.name)
                 except ApiError as exc:
-                    st.error(f"Error {exc.status_code}: {exc.detail}")
+                    st.error(describe(exc))
                 else:
                     auto["surface_inference"], auto["surface_image"] = result, payload
 

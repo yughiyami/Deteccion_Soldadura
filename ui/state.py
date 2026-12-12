@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from datetime import datetime
 from typing import Any, Dict, Optional
@@ -21,7 +22,11 @@ STEPS = (
 )
 
 #: Widget-key prefixes cleared when a new ficha starts.
-_WIDGET_PREFIXES = ("fld_", "adv_", "retry_", "manual_", "dictamen_")
+_WIDGET_PREFIXES = (
+    "fld_", "adv_", "retry_", "manual_", "dictamen_",
+    "pat_", "new_pat_", "pattern_", "weld_uploader", "surf_uploader",
+)
+_NONCE_KEY = "widget_nonce"
 _HEALTH_TTL_S = 20.0
 
 
@@ -36,7 +41,9 @@ def new_ficha() -> Dict[str, Any]:
         "pattern_id": None,
         "advisor": {},  # inputs, result, inputs_used, suggested
         "dictamen": False,
-        "report": None,  # {"pdf", "context", "joint_id"} of the last generated PDF
+        "dictamen_evidence": None,  # fingerprint of the evidence the dictamen was confirmed for
+        "report": None,  # {"pdf", "context", "evidence", "joint_id"} of the last generated PDF
+        "photos": {},  # slot -> digest of the photo the slot's results belong to
         "step": 1,
     }
 
@@ -47,9 +54,19 @@ def ficha() -> Dict[str, Any]:
     return st.session_state.ficha
 
 
+def widget_key(name: str) -> str:
+    """A widget key versioned by the ficha: a new ficha gets brand-new widgets.
+
+    Deleting a widget's session state does not make the browser forget its file or
+    text while the widget stays mounted; a new key does (a new widget id).
+    """
+    return f"{name}_{st.session_state.get(_NONCE_KEY, 0)}"
+
+
 def reset_ficha() -> None:
     for key in [k for k in st.session_state if str(k).startswith(_WIDGET_PREFIXES)]:
         del st.session_state[key]
+    st.session_state[_NONCE_KEY] = st.session_state.get(_NONCE_KEY, 0) + 1
     st.session_state.ficha = new_ficha()
     st.session_state.pop("health", None)
 
@@ -79,6 +96,41 @@ def remember_joint(response: Dict[str, Any]) -> None:
 def store_measurement(kind: str, response: Dict[str, Any]) -> None:
     ficha()["measurements"][kind] = response
     remember_joint(response)
+
+
+#: Photo slot -> (measurement kind, `auto_data` keys) that come from that photo.
+_PHOTO_RESULTS = {
+    "weld": ("vgroove", ("weld_inference", "weld_image")),
+    "surface": ("contaminant", ("surface_inference", "surface_image")),
+}
+
+
+def _digest(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def adopt_photo(slot: str, payload: bytes) -> None:
+    """Record ``payload`` as the photo of ``slot``; a different photo drops the old results.
+
+    Streamlit forgets an uploader when its step is left, so a missing upload says
+    nothing: only a photo that differs from the recorded one invalidates results.
+    Re-uploading the same bytes keeps them.
+    """
+    current, (kind, auto_keys) = ficha(), _PHOTO_RESULTS[slot]
+    auto, photos = current["auto_data"], current.setdefault("photos", {})
+    previous = photos.get(slot)
+    if previous is None and auto.get(auto_keys[1]):
+        previous = _digest(auto[auto_keys[1]])  # a session from before photos were recorded
+    photos[slot] = digest = _digest(payload)
+    if previous in (None, digest):
+        return
+    for key in auto_keys:
+        auto.pop(key, None)
+    dropped = current["measurements"].pop(kind, None) or {}
+    current["recovery"].pop(dropped.get("measurement_id"), None)
+    current["report"] = None
+    if not current["measurements"]:
+        current["joint_id"] = None  # nothing left measured: the next measurement is a new joint
 
 
 def upload_bytes(uploaded) -> bytes:
@@ -120,6 +172,7 @@ __all__ = [
     "NO_MEDIBLE",
     "STEPS",
     "acceptance_criteria",
+    "adopt_photo",
     "client",
     "ficha",
     "go_to",
@@ -129,4 +182,5 @@ __all__ = [
     "reset_ficha",
     "store_measurement",
     "upload_bytes",
+    "widget_key",
 ]

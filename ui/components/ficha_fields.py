@@ -13,6 +13,8 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 
 import streamlit as st
 
+from ui.ficha_report import max_chars
+
 
 def field_key(key: str) -> str:
     return f"fld_{key}"
@@ -59,7 +61,7 @@ def render_field(field: Mapping[str, Any], data: Dict[str, Any]) -> None:
     elif kind == "selectbox":
         st.selectbox(field["label"], field["options"], key=widget_key)
     else:
-        st.text_input(field["label"], key=widget_key)
+        st.text_input(field["label"], key=widget_key, max_chars=max_chars(key))
     value = st.session_state.get(widget_key)
     data[key] = value.isoformat() if kind == "date" and value is not None else value
 

@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import io
 from typing import Optional, Tuple
 
 import streamlit as st
-from PIL import Image
 
 from ui import state
-from ui.api_client import ApiError
+from ui.api_client import ApiError, describe
 from ui.capture_guide import format_rect, guide_bbox
+from ui.components import image_guard
 
 
 def pattern_label(pattern: dict) -> str:
@@ -32,7 +31,7 @@ def explain_error(exc: ApiError) -> Tuple[str, Optional[str]]:
             "El patrón no se guardó. Coloque el marcador ArUco completo y visible "
             "dentro del encuadre y repita la captura.",
         )
-    return f"Error {exc.status_code}: {exc.detail}", None
+    return describe(exc), None
 
 
 def _capture_form() -> None:
@@ -42,11 +41,11 @@ def _capture_form() -> None:
         ref_file = st.file_uploader(
             "Imagen de referencia (debe contener el marcador ArUco)",
             type=["jpg", "jpeg", "png"],
-            key="pattern_ref",
+            key=state.widget_key("pattern_ref"),
         )
         cols = st.columns(2)
-        material = cols[0].text_input("Material", key="new_pat_material")
-        lote = cols[1].text_input("Lote", key="new_pat_lote")
+        material = cols[0].text_input("Material", key=state.widget_key("new_pat_material"))
+        lote = cols[1].text_input("Lote", key=state.widget_key("new_pat_lote"))
         use_guide_roi = st.checkbox("Usar la guía de encuadre como ROI de inspección", value=True)
         if not st.form_submit_button("Capturar patrón"):
             return
@@ -54,10 +53,10 @@ def _capture_form() -> None:
         st.error("Imagen, material y lote son obligatorios.")
         return
     payload = state.upload_bytes(ref_file)
-    roi = None
-    if use_guide_roi:
-        with Image.open(io.BytesIO(payload)) as reference:
-            roi = format_rect(guide_bbox(*reference.size))
+    reference = image_guard.load_or_report(payload)
+    if reference is None:
+        return
+    roi = format_rect(guide_bbox(*reference.size)) if use_guide_roi else None
     try:
         record = api.create_pattern(
             image_bytes=payload, filename=ref_file.name, material=material, lote=lote, roi=roi
@@ -83,14 +82,14 @@ def render() -> None:
             "Se selecciona uno existente o se captura uno nuevo."
         )
         cols = st.columns(2)
-        material_filter = cols[0].text_input("Filtrar por material", key="pat_material")
-        lote_filter = cols[1].text_input("Filtrar por lote", key="pat_lote")
+        material_filter = cols[0].text_input("Filtrar por material", key=state.widget_key("pat_material"))
+        lote_filter = cols[1].text_input("Filtrar por lote", key=state.widget_key("pat_lote"))
 
         patterns = []
         try:
             patterns = api.list_patterns(material=material_filter, lote=lote_filter)
         except ApiError as exc:
-            st.error(f"No se pudieron listar los patrones ({exc.status_code}): {exc.detail}")
+            st.error(describe(exc, "No se pudieron listar los patrones"))
         except Exception as exc:
             st.error(f"No se pudo contactar la API: {exc}")
 
@@ -98,9 +97,11 @@ def render() -> None:
             labels = {
                 pattern_label(p): p["id"] for p in patterns
             }
-            chosen = st.selectbox("Patrón dorado", list(labels), key="pattern_choice")
+            chosen = st.selectbox("Patrón dorado", list(labels), key=state.widget_key("pattern_choice"))
             ficha["pattern_id"] = labels[chosen]
         else:
+            # What the operator cannot see must not be used: no list, no pattern.
+            ficha["pattern_id"] = None
             st.info("No hay patrones para ese filtro. Capture uno nuevo abajo.")
         _capture_form()
 

@@ -136,6 +136,21 @@ def is_stale(current: Mapping[str, Any], used: Optional[Mapping[str, Any]]) -> b
     return any(current.get(field) != used.get(field) for field in INPUT_FIELDS)
 
 
+def current_result(advisor: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """The saved recommendation, or ``None`` when absent or stale.
+
+    The panel hides a stale result, so nothing else may use it either: the PDF
+    and the electrical precaution both read the result through here.
+    """
+    result = advisor.get("result")
+    if not result:
+        return None
+    current = request_from_widgets(advisor.get("inputs") or {})
+    if current is not None and is_stale(current, advisor.get("inputs_used")):
+        return None
+    return result
+
+
 def cited(sources: Sequence[Mapping[str, Any]], ids: Iterable[str]) -> List[Mapping[str, Any]]:
     """Sources for `ids`, in citation order, without repeats or unknown ids."""
     by_id = {source["id"]: source for source in sources}

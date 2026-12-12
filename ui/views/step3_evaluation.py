@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ui import markup, precaution, state
+from ui import advisor_format, markup, precaution, state
 from ui.components import detections_panel, iso_record, measurements
 
 _SECTIONS = (
@@ -17,7 +17,7 @@ def _electrical_precautions() -> None:
     ficha = state.ficha()
     data = ficha["manual_data"]
     notices = precaution.electrical_notices(
-        ficha["advisor"].get("result"), data.get("amperaje"), data.get("voltaje")
+        advisor_format.current_result(ficha["advisor"]), data.get("amperaje"), data.get("voltaje")
     )
     for notice in notices:
         st.markdown(markup.banner("warn", "Parámetro eléctrico fuera del rango recomendado", notice.text), unsafe_allow_html=True)

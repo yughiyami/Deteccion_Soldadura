@@ -7,7 +7,7 @@ import streamlit as st
 
 import fichas_config as fc
 from ui import dictamen, ficha_report, markup, state
-from ui.api_client import ApiError
+from ui.api_client import ApiError, describe
 
 _VERDICT_TONE = {"APROBADO": "ok", "RECHAZADO": "fail"}
 
@@ -29,6 +29,7 @@ def _confirm(observations: str, verdict: str) -> None:
     ficha["manual_data"]["observaciones"] = observations
     ficha["manual_data"]["veredicto_final"] = verdict
     ficha["dictamen"] = True
+    ficha["dictamen_evidence"] = dictamen.evidence_fingerprint(ficha)
 
 
 def _validation(ficha, manual) -> None:
@@ -59,6 +60,7 @@ def _validation(ficha, manual) -> None:
             "Observaciones del inspector",
             value=manual.get("observaciones", ""),
             key="dictamen_observations",
+            max_chars=ficha_report.max_chars("observaciones"),
         )
         submitted = st.form_submit_button(
             "Confirmar dictamen", type="primary", disabled=verdict not in dictamen.OPTIONS
@@ -75,15 +77,16 @@ def _report(ficha) -> None:
     """Build the PDF on the API from the data this session holds, then offer it."""
     joint_id = ficha["joint_id"]
     context = ficha_report.build_context(ficha)
+    evidence = dictamen.evidence_fingerprint(ficha)
     if st.button("Generar ficha técnica (PDF)", key="build_ficha", type="primary"):
         try:
             pdf = state.client().build_ficha(joint_id, context)
         except ApiError as exc:
-            st.error(f"Error {exc.status_code}: {exc.detail}")
+            st.error(describe(exc))
         except Exception as exc:  # unreachable host, refused connection
             st.error(f"No se pudo generar la ficha: {exc}")
         else:
-            ficha["report"] = {"pdf": pdf, "context": context, "joint_id": joint_id}
+            ficha["report"] = {"pdf": pdf, "context": context, "evidence": evidence, "joint_id": joint_id}
     built = ficha.get("report")
     if not built or built["joint_id"] != joint_id:
         return
@@ -94,7 +97,7 @@ def _report(ficha) -> None:
         mime="application/pdf",
         key="download_ficha",
     )
-    if built["context"] != context:
+    if built["context"] != context or built.get("evidence") != evidence:
         st.caption("La ficha generada no incluye los últimos cambios de la sesión. Vuelva a generarla.")
 
 
@@ -104,10 +107,20 @@ def render() -> None:
     st.markdown("### Dictamen e informe")
 
     _validation(ficha, manual)
-    if ficha["dictamen"]:
+    if dictamen.is_confirmed(ficha):
         final = manual.get("veredicto_final", "")
         st.markdown(
             markup.banner(_VERDICT_TONE.get(final, "neutral"), f"Dictamen confirmado: {final}"),
+            unsafe_allow_html=True,
+        )
+    elif dictamen.needs_reconfirmation(ficha):
+        st.markdown(
+            markup.banner(
+                "warn",
+                "El dictamen debe confirmarse de nuevo",
+                "Las mediciones o indicaciones cambiaron después de confirmarlo. "
+                "El dictamen anterior no se incluye en la ficha PDF hasta que se confirme otra vez.",
+            ),
             unsafe_allow_html=True,
         )
 

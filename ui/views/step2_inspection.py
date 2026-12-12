@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import io
-
 import streamlit as st
 from PIL import Image, ImageDraw
 
 from ui import state, theme
-from ui.api_client import ApiError
+from ui.api_client import ApiError, describe
 from ui.capture_guide import (
     DEFAULT_HEIGHT_FRACTION,
     DEFAULT_WIDTH_FRACTION,
     format_rect,
     guide_bbox,
 )
-from ui.components import detections_panel, measurements
+from ui.components import detections_panel, image_guard, measurements
 
 
 def draw_capture_guide(image: Image.Image, bbox) -> Image.Image:
@@ -45,16 +43,14 @@ def render() -> None:
     height_fraction = cols[1].slider(
         "Alto de la guía (fracción del encuadre)", 0.20, 1.0, DEFAULT_HEIGHT_FRACTION, 0.05
     )
-    uploaded = st.file_uploader("Cargar imagen de la junta o del cordón", type=["jpg", "jpeg", "png"], key="weld_uploader")
+    uploaded = st.file_uploader("Cargar imagen de la junta o del cordón", type=["jpg", "jpeg", "png"], key=state.widget_key("weld_uploader"))
 
-    if uploaded is not None:
-        payload = state.upload_bytes(uploaded)
-        if auto.get("weld_image") not in (None, payload):
-            auto.pop("weld_inference", None)
-            auto.pop("weld_image", None)
-        with Image.open(io.BytesIO(payload)) as frame:
-            bbox = guide_bbox(*frame.size, width_fraction=width_fraction, height_fraction=height_fraction)
-            preview = draw_capture_guide(frame, bbox)
+    payload = state.upload_bytes(uploaded) if uploaded is not None else None
+    frame = image_guard.load_or_report(payload) if payload is not None else None
+    if frame is not None:
+        state.adopt_photo("weld", payload)
+        bbox = guide_bbox(*frame.size, width_fraction=width_fraction, height_fraction=height_fraction)
+        preview = draw_capture_guide(frame, bbox)
         auto["bbox"] = list(bbox)
         if not auto.get("weld_inference"):
             left, _ = st.columns([3, 2])
@@ -67,7 +63,7 @@ def render() -> None:
                     image_bytes=payload, filename=uploaded.name, bbox=bbox, joint_id=ficha["joint_id"]
                 )
             except ApiError as exc:
-                st.error(f"Error {exc.status_code}: {exc.detail}")
+                st.error(describe(exc))
             else:
                 state.store_measurement("vgroove", response)
         if actions[1].button("Detectar indicaciones del cordón (YOLO)", key="btn_weld"):
@@ -75,7 +71,7 @@ def render() -> None:
                 auto["weld_inference"] = api.infer("weld", image_bytes=payload, filename=uploaded.name)
                 auto["weld_image"] = payload
             except ApiError as exc:
-                st.error(f"Error {exc.status_code}: {exc.detail}")
+                st.error(describe(exc))
 
     measurements.render_measurement(
         "vgroove", bbox=tuple(auto.get("bbox", ())) or None, with_gauges=True

@@ -21,7 +21,7 @@ import streamlit as st
 
 from ui import advisor_format as fmt
 from ui import detections, markup, state
-from ui.api_client import ApiError
+from ui.api_client import ApiError, describe
 from ui.components import advisor_result
 
 _KEYS = (
@@ -63,10 +63,14 @@ def _seed(options: Dict[str, Any], advisor: Dict[str, Any]) -> None:
             st.session_state[key] = saved.get(key, defaults[key])
     # A new colour-filter verdict pre-fills the contaminant; the operator can edit it.
     suggestion = detections.suggest_contaminant(state.ficha()["auto_data"].get("surface_inference"))
-    if suggestion != advisor.get("suggested"):
+    previous = advisor.get("suggested")
+    if suggestion != previous:
         advisor["suggested"] = suggestion
         if suggestion:
             st.session_state["adv_contaminant"] = suggestion
+        elif st.session_state["adv_contaminant"] == previous:
+            # The evidence is gone; only a value still equal to it was never chosen by hand.
+            st.session_state["adv_contaminant"] = NO_CONTAMINANT
 
 
 def _apply() -> None:
@@ -153,7 +157,7 @@ def render() -> None:
         try:
             result = state.client().recommend_preweld(**inputs)
         except ApiError as exc:
-            st.error(f"El asistente rechazó los datos ({exc.status_code}): {exc.detail}")
+            st.error(describe(exc, "El asistente rechazó los datos"))
         except Exception as exc:
             st.error(f"No se pudo contactar el asistente: {exc}")
         else:

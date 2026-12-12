@@ -7,6 +7,7 @@ import json
 import pytest
 
 from tests.unit import ui_fakes as fk
+from ui import dictamen
 from ui import ficha_report as report
 from ui import state as ui_state
 
@@ -69,7 +70,9 @@ def test_the_dictamen_is_sent_only_once_confirmed():
     manual = {"veredicto_final": "RECHAZADO", "observaciones": "Porosidad visible."}
 
     draft = report.build_context(session(manual_data=manual, dictamen=False))["inspection"]
-    confirmed = report.build_context(session(manual_data=manual, dictamen=True))["inspection"]
+    ficha = session(manual_data=manual, dictamen=True)
+    ficha["dictamen_evidence"] = dictamen.evidence_fingerprint(ficha)
+    confirmed = report.build_context(ficha)["inspection"]
 
     assert "inspector_verdict" not in draft
     assert confirmed["inspector_verdict"] == "RECHAZADO"

@@ -8,6 +8,8 @@ decision stays human, the contradiction becomes explicit and auditable.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Tuple
 
@@ -26,6 +28,10 @@ MODULE_LABELS = {
     "contaminant": "Módulo A — Contaminación superficial",
     "vgroove": "Módulo B — Metrología de la junta en V",
 }
+
+
+#: `auto_data` keys holding the YOLO responses the PDF prints next to the dictamen.
+INFERENCE_KEYS = ("weld_inference", "surface_inference")
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,36 @@ def conflicts(measurements: Optional[Mapping[str, Any]]) -> Tuple[str, ...]:
         elif verdict == NO_MEDIBLE and response.get("provenance") != _MANUAL:
             found.append(f"{label}: {NO_MEDIBLE} y sin valor manual registrado.")
     return tuple(found)
+
+
+def evidence_fingerprint(ficha: Mapping[str, Any]) -> str:
+    """A digest of the evidence the inspector is judging: what the dictamen is valid for.
+
+    It covers the module measurements (id and verdict) and the YOLO responses the
+    PDF prints, so the same fingerprint tells whether a confirmed dictamen or a
+    built PDF still describes the session. Image bytes are not part of it.
+    """
+    measurements = ficha.get("measurements") or {}
+    auto = ficha.get("auto_data") or {}
+    evidence = {
+        "measurements": {
+            kind: [response.get("measurement_id"), response.get("verdict")]
+            for kind, response in measurements.items()
+            if isinstance(response, Mapping)
+        },
+        "inferences": {key: auto[key] for key in INFERENCE_KEYS if auto.get(key)},
+    }
+    return hashlib.sha256(json.dumps(evidence, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def is_confirmed(ficha: Mapping[str, Any]) -> bool:
+    """True while the confirmed dictamen still matches the current evidence."""
+    return bool(ficha.get("dictamen")) and ficha.get("dictamen_evidence") == evidence_fingerprint(ficha)
+
+
+def needs_reconfirmation(ficha: Mapping[str, Any]) -> bool:
+    """A dictamen was confirmed, but the evidence changed afterwards."""
+    return bool(ficha.get("dictamen")) and not is_confirmed(ficha)
 
 
 def decide(
@@ -90,6 +126,10 @@ __all__ = [
     "OPTIONS",
     "REJECTED",
     "Decision",
+    "INFERENCE_KEYS",
     "conflicts",
     "decide",
+    "evidence_fingerprint",
+    "is_confirmed",
+    "needs_reconfirmation",
 ]

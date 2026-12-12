@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Mapping, Optional
 import streamlit as st
 
 from ui import gauges, markup, rule_names, state
-from ui.api_client import ApiError
+from ui.api_client import ApiError, describe
 from ui.gauges import Limit
 from ui.markup import esc
 
@@ -159,7 +159,7 @@ def render_recovery(kind: str, response: Mapping[str, Any], *, pattern_id=None, 
                     bbox=bbox,
                 )
             except ApiError as exc:
-                st.error(f"La API rechazó la recaptura ({exc.status_code}): {exc.detail}")
+                st.error(describe(exc, "La API rechazó la recaptura"))
             else:
                 ficha["recovery"][measurement_id] = outcome
                 if outcome.get("verdict") != NO_MEDIBLE and outcome.get("measurement"):
@@ -182,7 +182,7 @@ def render_recovery(kind: str, response: Mapping[str, Any], *, pattern_id=None, 
             try:
                 record = api.recovery_manual(measurement_id, values)
             except ApiError as exc:
-                st.error(f"Carga manual rechazada ({exc.status_code}): {exc.detail}")
+                st.error(describe(exc, "Carga manual rechazada"))
             else:
                 state.store_measurement(kind, {**record, "cause": None})
                 st.success(

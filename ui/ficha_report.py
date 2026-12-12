@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping, Optional
 
 from ui import advisor_format as fmt
+from ui import dictamen
 
 #: manual_data key -> `inspection` field of the wire model.
 _INSPECTION_FIELDS = {
@@ -51,7 +52,23 @@ _CAPTURE_FIELDS = {
 }
 
 _NUMERIC = {"espesor_mm"}
+
+#: Text limits of `api/schemas/ficha.py` (SHORT, LONG and the date field). A longer
+#: value is a 422 on the whole PDF request, so the widgets stop typing at the limit.
+SHORT_MAX_CHARS = 300
+LONG_MAX_CHARS = 4000
+_LONG_FIELDS = {"ubicacion_imperfecciones", "alcance_ensayo", "equipos_ensayo", "observaciones"}
+_DATE_MAX_CHARS = {"fecha_ensayo": 40}
 _PLACEHOLDERS = {"no especificada", "no especificado"}
+
+
+def max_chars(key: str) -> Optional[int]:
+    """Longest text the server accepts for ``key``; ``None`` when it is never sent or numeric."""
+    if key in _NUMERIC or key not in {**_INSPECTION_FIELDS, **_DICTAMEN_FIELDS}:
+        return None
+    if key in _DATE_MAX_CHARS:
+        return _DATE_MAX_CHARS[key]
+    return LONG_MAX_CHARS if key in _LONG_FIELDS else SHORT_MAX_CHARS
 
 
 def _entered(key: str, value: Any) -> Optional[Any]:
@@ -73,13 +90,8 @@ def _reading(value: Any) -> Optional[float]:
 
 
 def _advisor(advisor: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    result = advisor.get("result")
-    if not result:
-        return None
-    current = fmt.request_from_widgets(advisor.get("inputs") or {})
-    if current is not None and fmt.is_stale(current, advisor.get("inputs_used")):
-        return None  # the panel hides a stale result, so the report must not print it
-    return dict(result)
+    result = fmt.current_result(advisor)  # a stale result is hidden by the panel: never print it
+    return dict(result) if result else None
 
 
 def build_context(ficha: Mapping[str, Any]) -> Dict[str, Any]:
@@ -91,7 +103,7 @@ def build_context(ficha: Mapping[str, Any]) -> Dict[str, Any]:
         value = _entered(source, manual.get(source))
         if value is not None:
             inspection[target] = value
-    if ficha.get("dictamen"):
+    if dictamen.is_confirmed(ficha):  # a dictamen confirmed for other evidence is not sent
         for source, target in _DICTAMEN_FIELDS.items():
             value = _entered(source, manual.get(source))
             if value is not None:
@@ -104,7 +116,7 @@ def build_context(ficha: Mapping[str, Any]) -> Dict[str, Any]:
             capture[target] = value
 
     inferences: List[Dict[str, Any]] = [
-        dict(auto[key]) for key in ("weld_inference", "surface_inference") if auto.get(key)
+        dict(auto[key]) for key in dictamen.INFERENCE_KEYS if auto.get(key)
     ]
     return {
         "inspection": inspection,
@@ -114,4 +126,4 @@ def build_context(ficha: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-__all__ = ["build_context"]
+__all__ = ["LONG_MAX_CHARS", "SHORT_MAX_CHARS", "build_context", "max_chars"]

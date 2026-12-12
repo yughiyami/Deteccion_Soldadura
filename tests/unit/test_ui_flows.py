@@ -17,7 +17,7 @@ pytestmark = pytest.mark.unit
 
 
 def make_app(api=None, *, step=1, measurements=None, auto=None, manual=None, advisor=None):
-    at = AppTest.from_file("app.py", default_timeout=30)
+    at = AppTest.from_file(fk.APP_PATH, default_timeout=30)
     ficha = ui_state.new_ficha()
     ficha["step"] = step
     ficha["measurements"] = measurements or {}

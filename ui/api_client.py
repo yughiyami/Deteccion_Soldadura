@@ -15,6 +15,10 @@ Design notes
   carrying the status code and the API's `detail` string VERBATIM. That matters
   twice over: the 422 golden-pattern ArUco rejection and the 409 locked manual
   entry are both operator-facing messages the UI must show as written.
+* **No reply is an error too.** A transport failure (timeout, refused connection)
+  or a 2xx whose body is not JSON becomes an :class:`ApiConnectionError`, so the
+  UI has ONE exception to handle. After a timeout on a write the server may have
+  stored the result; the message says so and nothing is retried automatically.
 * **NO MEDIBLE is not an error.** It is a 200 with a `cause`; it flows back as an
   ordinary dict and the recovery UI reads `cause` from it.
 """
@@ -56,6 +60,30 @@ class ApiError(RuntimeError):
         self.detail = detail
 
 
+class ApiConnectionError(ApiError):
+    """No usable reply: the transport failed, or a 2xx body was not JSON.
+
+    There is no HTTP status to report, so ``status_code`` is 0 and ``detail`` is
+    the operator-facing Spanish message.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(0, detail)
+
+
+def describe(exc: ApiError, lead: Optional[str] = None) -> str:
+    """Operator-facing text of an API failure.
+
+    A rejection reads ``"{lead} ({status}): {detail}"`` (``"Error {status}: ..."``
+    without a lead); a failure with no HTTP reply is just its message.
+    """
+    if isinstance(exc, ApiConnectionError):
+        return exc.detail
+    if lead:
+        return f"{lead} ({exc.status_code}): {exc.detail}"
+    return f"Error {exc.status_code}: {exc.detail}"
+
+
 def api_base_url() -> str:
     return os.environ.get(API_URL_ENV, DEFAULT_API_URL)
 
@@ -84,13 +112,29 @@ class ApiClient:
 
     # -- plumbing ---------------------------------------------------------
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        response = self._client.request(method, path, **kwargs)
+    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """One round trip; a transport failure or a non-2xx raises :class:`ApiError`."""
+        try:
+            response = self._client.request(method, path, **kwargs)
+        except httpx.HTTPError as exc:
+            raise ApiConnectionError(_transport_message(exc, method)) from exc
         if response.status_code >= 400:
             raise ApiError(response.status_code, _detail_of(response))
-        if not response.content:
+        return response
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        response = self._send(method, path, **kwargs)
+        if response.status_code == 204:
             return None
-        return response.json()
+        if not response.content:
+            raise ApiConnectionError("La API devolvió una respuesta vacía.")
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ApiConnectionError(
+                "La API devolvió una respuesta que no es JSON válido; "
+                "compruebe la dirección de la API o el proxy intermedio."
+            ) from exc
 
     @staticmethod
     def _file_part(image_bytes: bytes, filename: str) -> Dict[str, Any]:
@@ -268,12 +312,7 @@ class ApiClient:
         Returns the PDF bytes. A non-2xx raises :class:`ApiError` with the API's
         `detail` verbatim (404 unknown joint, 503 PDF engine unavailable).
         """
-        response = self._client.request(
-            "POST", f"/fichas/{joint_id}.pdf", json=dict(context)
-        )
-        if response.status_code >= 400:
-            raise ApiError(response.status_code, _detail_of(response))
-        return response.content
+        return self._send("POST", f"/fichas/{joint_id}.pdf", json=dict(context)).content
 
 
 def _bbox_fields(bbox: Rect) -> Dict[str, Any]:
@@ -281,15 +320,51 @@ def _bbox_fields(bbox: Rect) -> Dict[str, Any]:
     return {"bbox_x": int(x), "bbox_y": int(y), "bbox_w": int(w), "bbox_h": int(h)}
 
 
+def _transport_message(exc: httpx.HTTPError, method: str) -> str:
+    """Spanish text for a failure that produced no HTTP reply."""
+    if isinstance(exc, httpx.TimeoutException):
+        message = "La API no respondió a tiempo."
+        if method.upper() != "GET":
+            message += (
+                " La operación pudo haberse registrado en el servidor: "
+                "compruebe el estado antes de repetirla."
+            )
+        return message
+    if isinstance(exc, httpx.TransportError):
+        return "No se pudo contactar la API. Compruebe que el servicio esté activo e inténtelo de nuevo."
+    return f"Error de comunicación con la API ({type(exc).__name__})."
+
+
+#: FastAPI's `loc` starts with the part of the request that failed validation.
+_REQUEST_PARTS = {"body", "query", "path", "header", "cookie"}
+
+
+def _validation_line(item: Any) -> str:
+    if not isinstance(item, dict):
+        return str(item)
+    loc = item.get("loc")
+    path = [str(part) for part in loc if str(part) not in _REQUEST_PARTS] if isinstance(loc, list) else []
+    message = str(item.get("msg", item))
+    return f"{'.'.join(path)}: {message}" if path else message
+
+
+def _detail_text(detail: Any) -> str:
+    """A string detail verbatim; a FastAPI validation list as ``field: message`` lines."""
+    if isinstance(detail, str):
+        return detail
+    if isinstance(detail, list):
+        return "; ".join(_validation_line(item) for item in detail)
+    return str(detail)
+
+
 def _detail_of(response: httpx.Response) -> str:
-    """The API's `detail` string, or the raw body when it is not our envelope."""
+    """The API's `detail`, or the raw body when it is not our envelope."""
     try:
         payload = response.json()
     except ValueError:
         return response.text
     if isinstance(payload, dict) and "detail" in payload:
-        detail = payload["detail"]
-        return detail if isinstance(detail, str) else str(detail)
+        return _detail_text(payload["detail"])
     return response.text
 
 
@@ -301,7 +376,9 @@ __all__ = [
     "LIGHT_TIMEOUT",
     "PUBLIC_API_URL_ENV",
     "ApiClient",
+    "ApiConnectionError",
     "ApiError",
     "api_base_url",
+    "describe",
     "public_api_base_url",
 ]
