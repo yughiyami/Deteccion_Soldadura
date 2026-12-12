@@ -6,10 +6,10 @@ ficha PDF prints it.
 
 Cost control
 ------------
-The model file hash is computed once per file version, not per request: the cache
-is keyed by ``(resolved path, mtime_ns, size)``, so a stat is all a request pays
-and a replaced `.onnx` is hashed again automatically. The commit is resolved once
-per process.
+The model hash is taken by the engine when it loads the weights, so it names the
+model that answered even if the file on disk was replaced afterwards. Services
+that do not expose it fall back to hashing the file, cached by ``(resolved path,
+mtime_ns, size)``. The commit is resolved once per process.
 
 Nothing here can fail a request: a missing model file, an absent git binary or a
 service that exposes no thresholds all degrade to ``None``, which the PDF prints
@@ -128,6 +128,13 @@ def _threshold(service: object, model: str, name: str) -> Optional[float]:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def _model_sha256(service: object, model: str, path: Optional[Path]) -> Optional[str]:
+    if path is None:
+        return None
+    loaded = getattr(service, "model_sha256", None)
+    return loaded(model) if callable(loaded) else file_sha256(path)
+
+
 def build(
     service: object,
     model: str,
@@ -141,7 +148,7 @@ def build(
     return InferenceProvenance(
         model_name=path.name if path else None,
         backend=backend,
-        model_sha256=file_sha256(path) if path else None,
+        model_sha256=_model_sha256(service, model, path),
         confidence_threshold=_threshold(service, model, "conf_threshold"),
         iou_threshold=_threshold(service, model, "iou_threshold"),
         image_sha256=sha256_bytes(image_bytes),

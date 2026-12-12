@@ -109,6 +109,11 @@ class RoutingInferenceService:
     def iou_threshold_for(self, model: str) -> Optional[float]:
         return getattr(self._service(self.backend_for(model)), "iou_threshold", None)
 
+    def model_sha256(self, model: str) -> Optional[str]:
+        """Digest of the weights the engine serving ``model`` has loaded."""
+        digest = getattr(self._service(self.backend_for(model)), "model_sha256", None)
+        return digest(model) if callable(digest) else None
+
     def _service(self, backend: str) -> InferenceService:
         service = self._services.get(backend)
         if service is None:

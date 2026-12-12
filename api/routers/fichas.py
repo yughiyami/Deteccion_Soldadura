@@ -72,7 +72,10 @@ def get_ficha(
     database: Database = Depends(get_database),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    """Render, persist and return the joint's PDF ficha (stored measurements only)."""
+    """Render and return the joint's basic PDF ficha (stored measurements only).
+
+    It is stored only while no fuller ficha (POST) exists for the joint.
+    """
     return _render(joint_id, None, database, settings)
 
 

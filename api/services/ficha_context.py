@@ -43,7 +43,8 @@ from api.storage.measurements import MeasurementRecord
 NOT_RECORDED = "No registrado"
 
 #: Values the UI shows for "nothing chosen"; they are not a recorded choice.
-_UNSPECIFIED = {"no especificada", "no especificado", "ninguna", "ninguno", ""}
+#: "Ninguna" is NOT one of them: it is an answer the inspector may give.
+_UNSPECIFIED = {"no especificada", "no especificado", ""}
 
 #: Model classes that localise the weld bead. Never an indication, never a pass.
 LOCALISATION_CLASSES = frozenset({"good welding", "good weld"})
@@ -151,6 +152,8 @@ class AdvisorView:
     lines: List[Line]
     requires_qualified_wps: bool
     warnings: List[AdvisorWarning]
+    #: Cleaning, storage and fume advice, most severe first.
+    process_advice: List[AdvisorWarning]
     disclaimer: str
     edition_caveat: Optional[str]
 
@@ -486,6 +489,14 @@ def _provenance_groups(inferences: Sequence[InferenceResponse]) -> List[Provenan
 # --- advisor ---------------------------------------------------------------------------------------
 
 
+def _advice(items: Sequence[Any]) -> List[AdvisorWarning]:
+    ordered = sorted(items, key=lambda item: _SEVERITY_ORDER.get(item.severity, 99))
+    return [
+        AdvisorWarning(_SEVERITY_LABELS.get(item.severity, item.severity), item.text)
+        for item in ordered
+    ]
+
+
 def _advisor_view(context: FichaContext) -> Optional[AdvisorView]:
     result = context.advisor
     if result is None:
@@ -517,14 +528,13 @@ def _advisor_view(context: FichaContext) -> Optional[AdvisorView]:
         Line("Corriente", _measure_text(parameters.amperage_a)),
         Line("Tensión", _measure_text(parameters.voltage_v)),
         Line("Precalentamiento", preheat_text),
+        Line("Temperatura máxima entre pasadas", _measure_text(preheat.interpass_max_c)),
     ]
-    warnings = sorted(result.warnings, key=lambda w: _SEVERITY_ORDER.get(w.severity, 99))
     return AdvisorView(
         lines=lines,
         requires_qualified_wps=result.requires_qualified_wps,
-        warnings=[
-            AdvisorWarning(_SEVERITY_LABELS.get(w.severity, w.severity), w.text) for w in warnings
-        ],
+        warnings=_advice(result.warnings),
+        process_advice=_advice(result.process_advice),
         disclaimer=result.disclaimer,
         edition_caveat=result.edition_caveat,
     )

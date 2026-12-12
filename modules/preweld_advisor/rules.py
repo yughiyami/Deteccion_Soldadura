@@ -132,7 +132,10 @@ def _enum(enum_type: Type[_E], value: Any, label: str) -> _E:
 def _number(value: Any, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{label} debe ser un número.")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an integer beyond the float range
+        number = math.inf
     if not math.isfinite(number):
         raise ValueError(f"{label} debe ser un número finito.")
     return number

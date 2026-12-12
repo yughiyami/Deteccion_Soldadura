@@ -293,6 +293,14 @@
     {% endfor %}
   </ul>
   {% endif %}
+  {% if ctx.advisor.process_advice %}
+  <h3>Preparación y proceso</h3>
+  <ul>
+    {% for item in ctx.advisor.process_advice %}
+    <li><strong>{{ item.severity }}:</strong> {{ item.text }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   <p class="reference">{{ ctx.advisor.disclaimer }}</p>
   {% if ctx.advisor.edition_caveat %}
   <p class="reference">{{ ctx.advisor.edition_caveat }}</p>

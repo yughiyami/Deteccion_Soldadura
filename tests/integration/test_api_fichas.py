@@ -199,11 +199,6 @@ def test_an_annotated_image_on_disk_is_embedded_in_the_pdf(
     """Nothing WRITES these yet (see the 4b report); the renderer reads them."""
     import cv2
 
-    artifact_dir = settings.artifacts_dir / joint_with_measurements
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    image = np.full((40, 60, 3), 200, dtype=np.uint8)
-    cv2.imwrite(str(artifact_dir / "contaminant.png"), image)
-
     without_image = client.get(f"/fichas/{joint_with_measurements}.pdf")
 
     artifact_dir = settings.artifacts_dir / joint_with_measurements

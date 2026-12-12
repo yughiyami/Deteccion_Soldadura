@@ -39,6 +39,7 @@ in this repository.
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,6 +69,12 @@ TEMPLATE_NAME = "ficha.html"
 
 #: The file name the generated PDF gets inside `data/artifacts/<joint_id>/`.
 PDF_FILENAME = "ficha.pdf"
+
+#: Payload flag: the stored ficha carries data only the client could provide.
+CLIENT_CONTEXT_KEY = "has_client_context"
+
+#: Serialises "may I replace it?" with the write (the API runs one worker).
+_STORE_LOCK = threading.Lock()
 
 #: Image suffixes the ficha will embed. Anything else on the artifacts
 #: directory is ignored rather than handed to the renderer — SVG in particular
@@ -624,7 +631,10 @@ def render_pdf(html: str, *, base_url: Optional[str] = None) -> bytes:
 
 @dataclass(frozen=True)
 class GeneratedFicha:
-    """The PDF plus everything that was persisted alongside it."""
+    """The PDF for this request plus the joint's stored record.
+
+    ``record`` may be an earlier, fuller ficha: see :func:`generate_ficha`.
+    """
 
     joint_id: str
     pdf_bytes: bytes
@@ -633,13 +643,35 @@ class GeneratedFicha:
     record: fichas_store.FichaRecord
 
 
+def _holds_client_context(record: Optional[fichas_store.FichaRecord]) -> bool:
+    """Whether replacing ``record`` with a basic ficha would lose inspector data.
+
+    Rows written before the flag existed but with a context are presumed to.
+    """
+    if record is None:
+        return False
+    payload = record.payload
+    return bool(payload.get(CLIENT_CONTEXT_KEY, "context" in payload))
+
+
+def _replace_file(path: Path, content: bytes) -> None:
+    """Write then rename, so a reader never sees half a document."""
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(content)
+    os.replace(temporary, path)
+
+
 def generate_ficha(
     database: Database,
     settings: Settings,
     joint_id: str,
     context: Optional[FichaContext] = None,
 ) -> GeneratedFicha:
-    """Render, write and persist the joint's ficha.
+    """Render the joint's ficha and store it.
+
+    A basic ficha (no client context) is returned but NOT stored when the stored
+    one has client context: opening the basic version must never erase the
+    inspector's record.
 
     Ordering: the PDF is written to disk BEFORE the row is upserted, so a
     `pdf_path` in the database always points at a file that exists. Callers must
@@ -659,15 +691,18 @@ def generate_ficha(
     pdf_bytes = render_pdf(html, base_url=str(directory) + os.sep)
 
     pdf_path = directory / PDF_FILENAME
-    pdf_path.write_bytes(pdf_bytes)
-
-    record = fichas_store.save_ficha(
-        database,
-        joint_id=joint_id,
-        payload=ficha.to_payload(),
-        pdf_path=str(pdf_path),
-        created_at=ficha.generated_at,
-    )
+    has_context = context is not None and context != FichaContext()
+    with _STORE_LOCK:
+        record = fichas_store.get_ficha(database, joint_id)
+        if has_context or not _holds_client_context(record):
+            _replace_file(pdf_path, pdf_bytes)
+            record = fichas_store.save_ficha(
+                database,
+                joint_id=joint_id,
+                payload={**ficha.to_payload(), CLIENT_CONTEXT_KEY: has_context},
+                pdf_path=str(pdf_path),
+                created_at=ficha.generated_at,
+            )
     return GeneratedFicha(
         joint_id=joint_id,
         pdf_bytes=pdf_bytes,
