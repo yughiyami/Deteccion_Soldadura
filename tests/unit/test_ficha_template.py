@@ -465,3 +465,12 @@ def test_headings_never_sit_alone_at_the_foot_of_a_page():
     html = _render()
 
     assert "break-after: avoid" in html
+
+
+def test_tables_never_grow_past_the_page_margin():
+    # A long unbroken value (an ISO timestamp in Trazabilidad) widened the
+    # table past the right margin in WeasyPrint and cut the last column off.
+    html = _render()
+
+    assert "overflow-wrap: anywhere" in html
+    assert "white-space: nowrap" not in html
