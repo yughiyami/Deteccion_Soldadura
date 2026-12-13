@@ -1,0 +1,46 @@
+# Dokploy deployment. Same two services as docker-compose.yml, minus host ports and
+# fixed container names (the server is shared). Only `ui` gets a domain in Dokploy
+# (port 8501). `api` has no authentication by design, so it must stay internal;
+# the one path the browser needs is /fichas (the basic PDF link): add a second
+# Dokploy domain entry, same host, path /fichas, service `api`, port 8000.
+#
+# Required environment variable: PUBLIC_URL, for example https://app.example.com
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["/app/docker/api-entrypoint.sh"]
+    expose:
+      - "8000"
+    volumes:
+      - api-data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+      - INSPECTION_DATA_DIR=/app/data
+      - APP_GIT_COMMIT=${APP_GIT_COMMIT:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    expose:
+      - "8501"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - INSPECTION_API_URL=http://api:8000
+      - INSPECTION_API_PUBLIC_URL=${PUBLIC_URL:?set PUBLIC_URL to the public https address}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  api-data:
