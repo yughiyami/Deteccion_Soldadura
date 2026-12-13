@@ -1,0 +1,50 @@
+# Dokploy deployment. Same two services as docker-compose.yml, minus host ports and
+# fixed container names (the server is shared). Only `soldadura-ui` gets a domain in
+# Dokploy (port 8501). `soldadura-api` has no authentication by design, so it must stay internal;
+# the one path the browser needs is /fichas (the basic PDF link): add a second
+# Dokploy domain entry, same host, path /fichas, service `soldadura-api`, port 8000.
+#
+# Service names are project-specific on purpose: Dokploy joins every service with a
+# domain to one shared network, where generic names such as `api` can resolve to
+# another project's container.
+#
+# Required environment variable: PUBLIC_URL, for example https://app.example.com
+services:
+  soldadura-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["/app/docker/api-entrypoint.sh"]
+    expose:
+      - "8000"
+    volumes:
+      - api-data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+      - INSPECTION_DATA_DIR=/app/data
+      - APP_GIT_COMMIT=${APP_GIT_COMMIT:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+
+  soldadura-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    expose:
+      - "8501"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - INSPECTION_API_URL=http://soldadura-api:8000
+      - INSPECTION_API_PUBLIC_URL=${PUBLIC_URL:?set PUBLIC_URL to the public https address}
+    depends_on:
+      soldadura-api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  api-data:

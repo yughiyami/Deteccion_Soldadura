@@ -23,6 +23,7 @@ the tolerance harness exists.
 from __future__ import annotations
 
 import ast
+import hashlib
 import threading
 from pathlib import Path
 from typing import Dict, List, Mapping, Sequence, Tuple
@@ -65,9 +66,13 @@ _SESSIONS_LOCK = threading.Lock()
 class LoadedModel:
     """An `InferenceSession` plus the class-name map baked into its metadata."""
 
-    def __init__(self, session: ort.InferenceSession, names: Mapping[int, str]):
+    def __init__(
+        self, session: ort.InferenceSession, names: Mapping[int, str], sha256: str
+    ):
         self.session = session
         self.names = names
+        #: Digest of the exact bytes this session was built from.
+        self.sha256 = sha256
         self.input_name = session.get_inputs()[0].name
 
     def run(self, tensor: np.ndarray) -> np.ndarray:
@@ -98,10 +103,13 @@ def _build_session(path: Path) -> LoadedModel:
     # top of that is the over-subscription the ADR warns about.
     options.inter_op_num_threads = 1
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    # Hash and session come from the same bytes: a file replaced later (or while
+    # loading) can never be reported as the model that answered.
+    weights = path.read_bytes()
     session = ort.InferenceSession(
-        str(path), sess_options=options, providers=["CPUExecutionProvider"]
+        weights, sess_options=options, providers=["CPUExecutionProvider"]
     )
-    return LoadedModel(session, _read_names(session))
+    return LoadedModel(session, _read_names(session), hashlib.sha256(weights).hexdigest())
 
 
 def load_model(model: str) -> LoadedModel:
@@ -260,6 +268,10 @@ class OnnxInferenceService:
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold
         self.max_detections = max_detections
+
+    def model_sha256(self, model: str) -> str:
+        """Digest of the weights in memory, not of the file now on disk."""
+        return load_model(model).sha256
 
     def predict(self, model: str, image: np.ndarray) -> List[Detection]:
         loaded = load_model(model)

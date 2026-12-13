@@ -15,6 +15,7 @@ is actually configured.
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from typing import Dict, List
 
@@ -31,6 +32,8 @@ from api.services.model_catalog import (
 )
 
 _MODELS: Dict[str, object] = {}
+#: Digest of each weights file, taken when it was loaded.
+_DIGESTS: Dict[str, str] = {}
 _MODELS_LOCK = threading.Lock()
 
 
@@ -45,7 +48,9 @@ def load_model(model: str):
         if loaded is None:
             from ultralytics import YOLO  # heavy; only when a fallback is used
 
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
             loaded = YOLO(str(path))
+            _DIGESTS[key] = digest
             _MODELS[key] = loaded
     return loaded
 
@@ -53,6 +58,7 @@ def load_model(model: str):
 def reset_models() -> None:
     with _MODELS_LOCK:
         _MODELS.clear()
+        _DIGESTS.clear()
 
 
 class TorchInferenceService:
@@ -69,6 +75,11 @@ class TorchInferenceService:
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold
         self.max_detections = max_detections
+
+    def model_sha256(self, model: str) -> str:
+        """Digest of the weights in memory, not of the file now on disk."""
+        load_model(model)
+        return _DIGESTS[str(torch_path(model).resolve())]
 
     def predict(self, model: str, image: np.ndarray) -> List[Detection]:
         yolo = load_model(model)

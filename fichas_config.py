@@ -47,7 +47,8 @@ GEOMETRIA_FIELDS = {
 # Ficha de Defectología
 DEFECTOLOGIA_FIELDS = {
     "manual": [
-        {"label": "Norma de Referencia", "key": "norma", "type": "selectbox", "options": ["ISO 5817", "AWS D1.1", "API 1104", "ASME IX"]},
+        # "No especificada" first: nothing is recorded as the criterion until the inspector picks one.
+        {"label": "Norma de Referencia", "key": "norma", "type": "selectbox", "options": ["No especificada", "ISO 5817", "AWS D1.1", "API 1104", "ASME IX"]},
         # Soldador y Material se heredan de Trazabilidad, pero se pueden mostrar como read-only o re-ingresar si cambia
     ],
     "automatic": [
@@ -81,4 +82,30 @@ DIMENSIONALIDAD_FIELDS = {
         {"label": "Rectitud (mm Desv)", "key": "dim_rectitud"},
         {"label": "Penetración Visible [mm]", "key": "dim_penetracion"},
     ]
+}
+
+# Registro de ensayo visual (contenido mínimo de ISO 17637, apartado 7).
+# Todos los campos son opcionales: lo que no se registre figura como "No registrado" en la ficha PDF.
+# Los campos c), d), e), g) y h) reutilizan datos de Trazabilidad, Dimensionalidad y Defectología.
+ISO17637_FIELDS = {
+    "manual": [
+        {"label": "Fabricante del componente", "key": "fabricante_componente", "type": "text"},
+        {"label": "Organismo de ensayo (si es distinto del fabricante)", "key": "organismo_ensayo", "type": "text"},
+        {"label": "Espesor del material (mm)", "key": "espesor_mm", "type": "optional_number", "step": 0.5, "min": 0.1, "max": 1000.0},
+        {"label": "Nivel de calidad (ISO 5817)", "key": "nivel_calidad", "type": "selectbox", "options": ["No especificado", "B", "C", "D"]},
+        {"label": "Ubicación de las imperfecciones", "key": "ubicacion_imperfecciones", "type": "text"},
+        {"label": "Alcance del ensayo (referencia a planos)", "key": "alcance_ensayo", "type": "text"},
+        {"label": "Equipos o dispositivos de ensayo (cámara, galga, lupa)", "key": "equipos_ensayo", "type": "text"},
+        {"label": "Nombre del inspector", "key": "inspector_nombre", "type": "text"},
+        {"label": "Fecha del ensayo", "key": "fecha_ensayo", "type": "date"},
+    ],
+}
+
+# Condiciones de observación (ISO 17637, apartado 4). Opcionales; solo generan una precaución.
+OBSERVACION_FIELDS = {
+    "manual": [
+        {"label": "Iluminancia en la superficie (lx)", "key": "iluminancia_lx", "type": "optional_number", "step": 10.0, "min": 0.0, "max": 100000.0},
+        {"label": "Distancia de observación (mm)", "key": "distancia_observacion_mm", "type": "optional_number", "step": 10.0, "min": 0.0, "max": 100000.0},
+        {"label": "Ángulo de observación (°)", "key": "angulo_observacion_deg", "type": "optional_number", "step": 5.0, "min": 0.0, "max": 180.0},
+    ],
 }

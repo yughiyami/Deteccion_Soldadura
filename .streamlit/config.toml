@@ -1,0 +1,27 @@
+# Generated from ui/theme.py (streamlit_theme); tests/unit/test_ui_theme.py fails on drift.
+[theme]
+base = "dark"
+primaryColor = "#2A78A0"
+backgroundColor = "#12161A"
+secondaryBackgroundColor = "#1A1F24"
+textColor = "#E6EBF0"
+linkColor = "#5DB4DC"
+borderColor = "#66737F"
+dataframeBorderColor = "#66737F"
+dataframeHeaderBackgroundColor = "#222930"
+redColor = "#F47F77"
+orangeColor = "#E8B04A"
+yellowColor = "#E8B04A"
+greenColor = "#5CC08F"
+blueColor = "#5DB4DC"
+font = "sans-serif"
+headingFontSizes = ["1.9rem", "1.45rem", "1.2rem", "1.05rem", "0.95rem", "0.9rem"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+showWidgetBorder = true
+baseRadius = "4px"
+buttonRadius = "4px"
+showSidebarBorder = true
+
+[theme.sidebar]
+backgroundColor = "#0F1316"
+secondaryBackgroundColor = "#1A1F24"

@@ -26,8 +26,10 @@ RUN pip install --no-cache-dir -r requirements-ui.txt
 
 # Only what the client actually runs. Copying the repo wholesale would drag
 # `api/`, `modules/` and `models/` into the thin image.
-COPY app.py fichas_config.py ./
+COPY app.py fichas_config.py capture_conditions.py ./
 COPY ui/ ./ui/
+# Dark NDT theme (the only committed file under .streamlit/; secrets stay ignored).
+COPY .streamlit/config.toml ./.streamlit/config.toml
 
 EXPOSE 8501
 

@@ -47,7 +47,7 @@
     table { width: 100%; border-collapse: collapse; }
     th, td { border: 0.5pt solid #999; padding: 1.4mm 1.8mm; text-align: left; vertical-align: top; }
     th { background: #eee; font-size: 8pt; text-transform: uppercase; letter-spacing: 0.3pt; }
-    td.numeric { white-space: nowrap; }
+    td { overflow-wrap: anywhere; }
     .empty { color: #666; font-style: italic; }
     .badge {
       display: inline-block;
@@ -60,7 +60,7 @@
     }
     .badge-auto { background: #e8eef7; }
     .badge-manual { background: #fdf1d8; }
-    .verdict { font-weight: bold; white-space: nowrap; }
+    .verdict { font-weight: bold; }
     .verdict-APROBADO { color: #14622b; }
     .verdict-RECHAZADO { color: #9b1c1c; }
     .rules, .cause { margin: 0.8mm 0 0 0; font-size: 8pt; }
@@ -72,6 +72,21 @@
     .images figcaption { font-size: 7.5pt; color: #444; }
     .images .annotated { max-width: 82mm; max-height: 60mm; border: 0.5pt solid #999; }
     .note { margin-top: 6mm; font-size: 7.5pt; color: #555; }
+    h3 { font-size: 9.5pt; margin: 4mm 0 1.5mm 0; }
+    h2, h3 { break-after: avoid; page-break-after: avoid; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    .multiline { white-space: pre-line; }
+    .missing { color: #7a4a06; }
+    .letter { width: 6%; font-weight: bold; text-align: center; }
+    .hash { font-family: monospace; font-size: 6.5pt; word-break: break-all; }
+    .notice {
+      margin: 2mm 0 0 0;
+      padding: 1.5mm 2.5mm;
+      border: 0.8pt solid #9a5b00;
+      background: #fdf1d8;
+      font-weight: bold;
+    }
+    .localisation { color: #1f4e79; font-style: italic; }
   </style>
 </head>
 <body>
@@ -81,9 +96,57 @@
     Junta <strong>{{ ficha.joint_id }}</strong> ·
     Generada {{ ficha.generated_at }} ·
     Mediciones registradas: {{ ficha.measurement_count }} ·
-    Veredicto global:
+    Veredicto de los módulos:
     <span class="verdict verdict-{{ ficha.overall_verdict }}">{{ ficha.overall_verdict }}</span>
+    {% if ficha.context and ficha.context.inspector_verdict %}
+    · Dictamen del inspector:
+    {% set dictamen = ficha.context.inspector_verdict %}
+    <span class="verdict{% if dictamen in ('APROBADO', 'RECHAZADO') %} verdict-{{ dictamen }}{% endif %}">{{ dictamen }}</span>
+    {% endif %}
   </p>
+
+  {% set ctx = ficha.context %}
+  {% if ctx %}
+  <h2>Registro de ensayo visual (ISO 17637, apartado 7)</h2>
+  <p class="subtitle">
+    Campos registrados: {{ ctx.iso_recorded }} de {{ ctx.iso_total }}. Lo que no se
+    registró figura como «No registrado».
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 6%">Ref.</th>
+        <th style="width: 34%">Contenido mínimo</th>
+        <th style="width: 60%">Registro</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in ctx.iso_rows %}
+      <tr>
+        <td class="letter">{{ row.letter }})</td>
+        <td>{{ row.label }}</td>
+        <td class="multiline{% if not row.recorded %} missing{% endif %}">{{ row.value }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Condiciones de observación (ISO 17637, apartado 4)</h2>
+  <table>
+    <tbody>
+      {% for line in ctx.capture_lines %}
+      <tr>
+        <td style="width: 40%">{{ line.label }}</td>
+        <td>{{ line.value }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if ctx.capture_notice %}
+  <p class="notice">{{ ctx.capture_notice }}. La inspección no se bloquea: el inspector debe valorar esta desviación.</p>
+  {% endif %}
+  <p class="reference">Referencia: {{ capture_limits }}.</p>
+  {% endif %}
 
   {% for section in ficha.sections %}
   <h2>{{ section.title }}</h2>
@@ -137,6 +200,131 @@
   {% endif %}
   {% endfor %}
 
+  {% if ctx %}
+  {% for group in ctx.indication_groups %}
+  <h2>{{ group.title }}</h2>
+  <p class="reference">{{ group.note }}</p>
+  {% if group.rows %}
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 6%">N.º</th>
+        <th style="width: 20%">Clase del modelo</th>
+        <th style="width: 10%">Confianza</th>
+        <th style="width: 20%">Ubicación</th>
+        <th style="width: 44%">Interpretación</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in group.rows %}
+      <tr>
+        <td>{{ row.number }}</td>
+        <td>{{ row.model_class }}</td>
+        <td class="numeric">{{ row.confidence_pct }} %</td>
+        <td>{{ row.zone }}</td>
+        <td{% if row.is_localisation %} class="localisation"{% endif %}>
+          {% if row.is_localisation %}<strong>{{ row.term }}.</strong> {% endif %}{{ row.detail }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if group.indications == 0 %}
+  <p class="reference">El modelo no devolvió indicaciones por encima del umbral de confianza. Esto no demuestra aceptación.</p>
+  {% endif %}
+  {% else %}
+  <p class="empty">El modelo no devolvió detecciones por encima del umbral de confianza. Esto no demuestra aceptación.</p>
+  {% endif %}
+  {% endfor %}
+
+  {% if ctx.color_rows %}
+  <h2>Veredictos del filtro de color (manchas)</h2>
+  <p class="reference">{{ ctx.color_note }}</p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 6%">N.º</th>
+        <th style="width: 18%">Clase del modelo</th>
+        <th style="width: 14%">Veredicto de color</th>
+        <th style="width: 16%">Concordancia</th>
+        <th style="width: 46%">Causa y advertencia</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in ctx.color_rows %}
+      <tr>
+        <td>{{ row.number }}</td>
+        <td>{{ row.model_class }}</td>
+        <td>{{ row.verdict }}{% if row.rust_fraction %} · óxido {{ row.rust_fraction }}{% endif %}</td>
+        <td>{{ row.agreement }}</td>
+        <td>
+          {% if row.cause %}<div>Causa: {{ row.cause }}</div>{% endif %}
+          {% if row.caveat %}<div class="reference">{{ row.caveat }}</div>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if ctx.advisor %}
+  <h2>Asistente pre-soldeo (orientativo)</h2>
+  <table>
+    <tbody>
+      {% for line in ctx.advisor.lines %}
+      <tr>
+        <td style="width: 34%">{{ line.label }}</td>
+        <td>{{ line.value }}</td>
+      </tr>
+      {% endfor %}
+      {% if ctx.advisor.requires_qualified_wps %}
+      <tr>
+        <td style="width: 34%">Requiere WPS calificado</td>
+        <td>Sí</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+  {% if ctx.advisor.warnings %}
+  <h3>Avisos</h3>
+  <ul>
+    {% for warning in ctx.advisor.warnings %}
+    <li><strong>{{ warning.severity }}:</strong> {{ warning.text }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if ctx.advisor.process_advice %}
+  <h3>Preparación y proceso</h3>
+  <ul>
+    {% for item in ctx.advisor.process_advice %}
+    <li><strong>{{ item.severity }}:</strong> {{ item.text }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <p class="reference">{{ ctx.advisor.disclaimer }}</p>
+  {% if ctx.advisor.edition_caveat %}
+  <p class="reference">{{ ctx.advisor.edition_caveat }}</p>
+  {% endif %}
+  {% endif %}
+
+  {% if ctx.provenance_groups %}
+  <h2>Procedencia de la inferencia</h2>
+  {% for group in ctx.provenance_groups %}
+  <h3>{{ group.title }}</h3>
+  <table>
+    <tbody>
+      {% for line in group.lines %}
+      <tr>
+        <td style="width: 28%">{{ line.label }}</td>
+        <td{% if "SHA-256" in line.label %} class="hash"{% endif %}>{{ line.value }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+  {% endif %}
+  {% endif %}
+
   <h2>Imágenes anotadas</h2>
   {% if ficha.images %}
   <div class="images">
@@ -152,6 +340,9 @@
   <p class="empty">Sin imágenes anotadas disponibles para esta junta.</p>
   {% endif %}
 
+  {% if ctx %}
+  <p class="note">{{ ctx.limitations }}</p>
+  {% endif %}
   <p class="note">{{ clause_note }}</p>
 
 </body>

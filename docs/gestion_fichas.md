@@ -58,3 +58,16 @@ Verifica si el cordón cumple con las tolerancias del proyecto.
 *   Se consolidan todos los datos (manuales + automáticos validados).
 *   Se presentan las 4 fichas en formato tabular.
 *   Opción de descarga (CSV/Excel).
+*   **Ficha PDF**: el botón «Generar ficha técnica (PDF)» envía a la API (`POST /fichas/{joint_id}.pdf`) los datos que la sesión ya tiene y el servidor construye el documento. `GET /fichas/{joint_id}.pdf` sigue devolviendo la versión básica (solo mediciones guardadas).
+
+### Contenido de la ficha PDF
+
+Además de las cuatro secciones de mediciones, la ficha incluye:
+
+*   **Registro de ensayo visual (ISO 17637, apartado 7)**: los 13 contenidos mínimos (a a m). Los campos nuevos son opcionales y están en Paso 1, «Registro de ensayo visual»; lo que no se registre figura como «No registrado». Ninguno bloquea el flujo.
+*   **Condiciones de observación (ISO 17637, apartado 4)**: iluminancia, distancia y ángulo opcionales. Si la iluminancia es menor de 350 lx, la distancia mayor de 600 mm o el ángulo menor de 30°, la interfaz muestra una precaución y la ficha registra «Condiciones de observación fuera de ISO 17637». Nunca bloquea.
+*   **Indicaciones del modelo**, con su ubicación. `Good Welding` aparece solo como «Cordón localizado»: no es evidencia de aceptación.
+*   **Veredictos del filtro de color** (marcado «sin calibrar con fotos reales») y el resultado del **asistente pre-soldeo**, cuando existen en la sesión.
+*   **Procedencia de la inferencia**: modelo, motor, SHA-256 del archivo del modelo, umbrales, SHA-256 de la imagen, versión de la aplicación y commit (si se conoce). Ver `docs/model_card.md`.
+
+Las referencias normativas de ISO 17637 provienen de copias de terceros; deben verificarse con la norma adquirida (ver `docs/investigacion_proyectos_similares.md`).

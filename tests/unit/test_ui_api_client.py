@@ -249,6 +249,32 @@ def test_manual_entry_while_still_locked_surfaces_the_409_verbatim():
 # --- fichas ---------------------------------------------------------------
 
 
+def test_build_ficha_posts_the_context_as_json_and_returns_the_pdf_bytes():
+    seen: list = []
+    api = client_recording(
+        seen, httpx.Response(200, content=b"%PDF-1.7 fake", headers={"content-type": "application/pdf"})
+    )
+
+    pdf = api.build_ficha("j1", {"inspection": {"testing_body": "Lab"}, "inferences": []})
+
+    request = seen[0]
+    assert request.method == "POST"
+    assert request.url.path == "/fichas/j1.pdf"
+    assert json.loads(request.content) == {"inspection": {"testing_body": "Lab"}, "inferences": []}
+    assert pdf == b"%PDF-1.7 fake"
+
+
+def test_build_ficha_raises_apierror_with_the_verbatim_detail():
+    seen: list = []
+    api = client_recording(seen, json_response({"detail": "no inspection data for this joint"}, 404))
+
+    with pytest.raises(ApiError) as excinfo:
+        api.build_ficha("j1", {})
+
+    assert excinfo.value.status_code == 404
+    assert excinfo.value.detail == "no inspection data for this joint"
+
+
 def test_ficha_url_is_built_from_the_base_url():
     api = ApiClient("http://api:8000")
 
@@ -280,3 +306,101 @@ def test_the_browser_facing_url_comes_from_the_environment(monkeypatch):
     assert ApiClient("http://api:8000").ficha_url("j1") == (
         "http://welding.local:8000/fichas/j1.pdf"
     )
+
+
+# --- pre-weld advisor -----------------------------------------------------------
+
+
+def test_advisor_options_gets_the_options_route():
+    seen: list = []
+    payload = {"materials": [{"id": "astm_a36", "label": "ASTM A36"}], "loads": []}
+    api = client_recording(seen, json_response(payload))
+
+    assert api.advisor_options() == payload
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/advisor/options"
+
+
+def test_recommend_preweld_posts_the_required_fields_as_json():
+    seen: list = []
+    api = client_recording(seen, json_response({"primary": {"designation": "E7018"}}))
+
+    result = api.recommend_preweld(material="astm_a36", load="dinamica", thickness_mm=10)
+
+    assert result["primary"]["designation"] == "E7018"
+    request = seen[0]
+    assert request.method == "POST"
+    assert request.url.path == "/advisor/recommendation"
+    assert request.headers["content-type"].startswith("application/json")
+    # Optional fields that were not given are not sent; flags always are.
+    assert json.loads(request.content) == {
+        "material": "astm_a36",
+        "load": "dinamica",
+        "thickness_mm": 10,
+        "low_temperature_service": False,
+        "galvanized": False,
+    }
+
+
+def test_recommend_preweld_sends_every_optional_field_when_given():
+    seen: list = []
+    api = client_recording(seen, json_response({}))
+
+    api.recommend_preweld(
+        material="aisi_4140",
+        load="estructural",
+        thickness_mm=25.5,
+        base_metal_temp_c=-4.5,
+        low_temperature_service=True,
+        contaminant="ACEITE",
+        galvanized=True,
+    )
+
+    assert json.loads(seen[0].content) == {
+        "material": "aisi_4140",
+        "load": "estructural",
+        "thickness_mm": 25.5,
+        "base_metal_temp_c": -4.5,
+        "low_temperature_service": True,
+        "contaminant": "ACEITE",
+        "galvanized": True,
+    }
+
+
+def test_recommend_preweld_keeps_a_zero_temperature():
+    """0 degrees C is a real value, not 'unknown'."""
+    seen: list = []
+    api = client_recording(seen, json_response({}))
+
+    api.recommend_preweld(
+        material="astm_a36", load="estatica", thickness_mm=5, base_metal_temp_c=0
+    )
+
+    assert json.loads(seen[0].content)["base_metal_temp_c"] == 0
+
+
+def test_recommend_preweld_422_surfaces_the_spanish_detail_verbatim():
+    seen: list = []
+    api = client_recording(
+        seen,
+        json_response({"detail": "El espesor debe ser mayor que 0 mm."}, status_code=422),
+    )
+
+    with pytest.raises(ApiError) as excinfo:
+        api.recommend_preweld(material="astm_a36", load="estatica", thickness_mm=0)
+
+    assert excinfo.value.status_code == 422
+    assert excinfo.value.detail == "El espesor debe ser mayor que 0 mm."
+
+
+# --- acceptance criteria ----------------------------------------------------------
+
+
+def test_acceptance_criteria_gets_the_criteria_route():
+    seen: list = []
+    payload = {"standard": "AWS D1.1", "vgroove": {}, "contaminant": {}}
+    api = client_recording(seen, json_response(payload))
+
+    assert api.acceptance_criteria() == payload
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/acceptance-criteria"

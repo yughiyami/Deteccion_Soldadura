@@ -39,6 +39,7 @@ in this repository.
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,6 +47,9 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from jinja2 import Environment, FileSystemLoader
 
+import capture_conditions
+from api.schemas.ficha import FichaContext
+from api.services import ficha_context
 from api.settings import Settings
 from api.storage import Database
 from api.storage import fichas as fichas_store
@@ -65,6 +69,12 @@ TEMPLATE_NAME = "ficha.html"
 
 #: The file name the generated PDF gets inside `data/artifacts/<joint_id>/`.
 PDF_FILENAME = "ficha.pdf"
+
+#: Payload flag: the stored ficha carries data only the client could provide.
+CLIENT_CONTEXT_KEY = "has_client_context"
+
+#: Serialises "may I replace it?" with the write (the API runs one worker).
+_STORE_LOCK = threading.Lock()
 
 #: Image suffixes the ficha will embed. Anything else on the artifacts
 #: directory is ignored rather than handed to the renderer — SVG in particular
@@ -129,6 +139,13 @@ REFERENCE_MEASUREMENT = (
     "resolución se deriva de ella (ver design.md, Assumptions & Limits)"
 )
 REFERENCE_RECORD = "AWS D1.1 — Inspección: registro de la inspección"
+
+#: The viewing-condition limits as printed in the ficha (single source: the module).
+CAPTURE_LIMITS_TEXT = (
+    f"ISO 17637, apartado 4: iluminancia ≥ {capture_conditions.ILLUMINANCE_MIN_LX:g} lx "
+    f"(se recomiendan {capture_conditions.ILLUMINANCE_RECOMMENDED_LX:g} lx), distancia "
+    f"≤ {capture_conditions.DISTANCE_MAX_MM:g} mm y ángulo ≥ {capture_conditions.ANGLE_MIN_DEG:g}°"
+)
 
 CLAUSE_NUMBERING_NOTE = (
     "Las referencias citan la norma y el área de requisito aplicable. Los "
@@ -201,9 +218,11 @@ class Ficha:
     sections: List[FichaSection]
     images: List[FichaImage] = field(default_factory=list)
     measurement_count: int = 0
+    #: ISO 17637 record, viewing conditions, model output, advisor, provenance.
+    context: Optional[ficha_context.FichaContextView] = None
 
     def to_payload(self) -> Dict[str, Any]:
-        return {
+        payload = {
             "joint_id": self.joint_id,
             "generated_at": self.generated_at,
             "overall_verdict": self.overall_verdict,
@@ -211,6 +230,9 @@ class Ficha:
             "sections": [section.to_payload() for section in self.sections],
             "images": [image.filename for image in self.images],
         }
+        if self.context is not None:
+            payload["context"] = self.context.to_payload()
+        return payload
 
 
 # --- formatting helpers ---------------------------------------------------
@@ -496,12 +518,17 @@ def build_ficha(
     joint_id: str,
     images: Iterable[Any] = (),
     generated_at: Optional[str] = None,
+    context: Optional[FichaContext] = None,
 ) -> Ficha:
     """Fold a joint's measurement history into the four ficha sections.
 
     Every section is always present, even when the joint has no measurement of
     that kind: an inspector reading "Dimensionalidad: sin datos" learns that the
     V-groove was never measured, whereas a missing section reads as an oversight.
+
+    ``context`` is what the client adds (ISO 17637 inputs, viewing conditions,
+    advisor, model output). Without it the report still prints the thirteen
+    ISO 17637 fields, each as "No registrado".
     """
     rows: Dict[str, List[FichaRow]] = {title: [] for title in SECTION_ORDER}
 
@@ -520,15 +547,22 @@ def build_ficha(
             rows[SECTION_GEOMETRIA].extend(geometry)
             rows[SECTION_DIMENSIONALIDAD].extend(dimensional)
 
+    overall = overall_verdict(measurements)
     return Ficha(
         joint_id=joint_id,
         generated_at=generated_at or _utc_now(),
-        overall_verdict=overall_verdict(measurements),
+        overall_verdict=overall,
         sections=[
             FichaSection(title=title, rows=rows[title]) for title in SECTION_ORDER
         ],
         images=normalize_images(images),
         measurement_count=len(measurements),
+        context=ficha_context.build_context_view(
+            context or FichaContext(),
+            joint_id=joint_id,
+            measurements=measurements,
+            overall_verdict=overall,
+        ),
     )
 
 
@@ -560,6 +594,7 @@ def render_html(ficha: Ficha) -> str:
         ficha=ficha,
         clause_note=CLAUSE_NUMBERING_NOTE,
         not_applicable=NOT_APPLICABLE,
+        capture_limits=CAPTURE_LIMITS_TEXT,
     )
 
 
@@ -596,7 +631,10 @@ def render_pdf(html: str, *, base_url: Optional[str] = None) -> bytes:
 
 @dataclass(frozen=True)
 class GeneratedFicha:
-    """The PDF plus everything that was persisted alongside it."""
+    """The PDF for this request plus the joint's stored record.
+
+    ``record`` may be an earlier, fuller ficha: see :func:`generate_ficha`.
+    """
 
     joint_id: str
     pdf_bytes: bytes
@@ -605,10 +643,35 @@ class GeneratedFicha:
     record: fichas_store.FichaRecord
 
 
+def _holds_client_context(record: Optional[fichas_store.FichaRecord]) -> bool:
+    """Whether replacing ``record`` with a basic ficha would lose inspector data.
+
+    Rows written before the flag existed but with a context are presumed to.
+    """
+    if record is None:
+        return False
+    payload = record.payload
+    return bool(payload.get(CLIENT_CONTEXT_KEY, "context" in payload))
+
+
+def _replace_file(path: Path, content: bytes) -> None:
+    """Write then rename, so a reader never sees half a document."""
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(content)
+    os.replace(temporary, path)
+
+
 def generate_ficha(
-    database: Database, settings: Settings, joint_id: str
+    database: Database,
+    settings: Settings,
+    joint_id: str,
+    context: Optional[FichaContext] = None,
 ) -> GeneratedFicha:
-    """Render, write and persist the joint's ficha.
+    """Render the joint's ficha and store it.
+
+    A basic ficha (no client context) is returned but NOT stored when the stored
+    one has client context: opening the basic version must never erase the
+    inspector's record.
 
     Ordering: the PDF is written to disk BEFORE the row is upserted, so a
     `pdf_path` in the database always points at a file that exists. Callers must
@@ -619,7 +682,7 @@ def generate_ficha(
 
     measurements = measurements_store.list_measurements(database, joint_id)
     images = collect_images(settings, joint_id)
-    ficha = build_ficha(measurements, joint_id=joint_id, images=images)
+    ficha = build_ficha(measurements, joint_id=joint_id, images=images, context=context)
 
     directory = Path(settings.artifacts_dir) / joint_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -628,15 +691,18 @@ def generate_ficha(
     pdf_bytes = render_pdf(html, base_url=str(directory) + os.sep)
 
     pdf_path = directory / PDF_FILENAME
-    pdf_path.write_bytes(pdf_bytes)
-
-    record = fichas_store.save_ficha(
-        database,
-        joint_id=joint_id,
-        payload=ficha.to_payload(),
-        pdf_path=str(pdf_path),
-        created_at=ficha.generated_at,
-    )
+    has_context = context is not None and context != FichaContext()
+    with _STORE_LOCK:
+        record = fichas_store.get_ficha(database, joint_id)
+        if has_context or not _holds_client_context(record):
+            _replace_file(pdf_path, pdf_bytes)
+            record = fichas_store.save_ficha(
+                database,
+                joint_id=joint_id,
+                payload={**ficha.to_payload(), CLIENT_CONTEXT_KEY: has_context},
+                pdf_path=str(pdf_path),
+                created_at=ficha.generated_at,
+            )
     return GeneratedFicha(
         joint_id=joint_id,
         pdf_bytes=pdf_bytes,

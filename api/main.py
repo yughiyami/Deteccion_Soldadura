@@ -25,10 +25,21 @@ from fastapi import FastAPI
 
 from api import runtime
 from api.errors import register_exception_handlers
-from api.routers import contaminant, fichas, inference, patterns, recovery, vgroove
+from api.routers import (
+    advisor,
+    contaminant,
+    criteria,
+    fichas,
+    inference,
+    patterns,
+    recovery,
+    vgroove,
+)
+from api.services.provenance import APP_VERSION
 
 TITLE = "Welding Inspection API"
-VERSION = "0.1.0"
+#: Defined next to the provenance record that prints it; re-exported here.
+VERSION = APP_VERSION
 
 DESCRIPTION = (
     "Pre-weld inspection platform: surface/weld YOLO inference, contaminant "
@@ -43,7 +54,7 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
 
-    for module in (inference, contaminant, vgroove, patterns, fichas, recovery):
+    for module in (inference, contaminant, vgroove, patterns, fichas, recovery, advisor, criteria):
         app.include_router(module.router)
 
     @app.get("/health", tags=["ops"])

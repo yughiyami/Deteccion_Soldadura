@@ -31,8 +31,9 @@ ENV/
 .vscode/
 .idea/
 
-# Streamlit
-.streamlit/
+# Streamlit: ignore everything (secrets.toml) except the committed theme.
+.streamlit/*
+!.streamlit/config.toml
 
 # Datasets and Large Files
 gc10_yolo_dataset/

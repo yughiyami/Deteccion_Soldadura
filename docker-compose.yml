@@ -24,6 +24,8 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - INSPECTION_DATA_DIR=/app/data
+      # Images ship without .git: the commit for the ficha provenance comes from here.
+      - APP_GIT_COMMIT=${APP_GIT_COMMIT:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
       interval: 10s
